@@ -2442,6 +2442,9 @@ function initApp() {
     if (activeProfile && activeProfile.avatarConfig) {
       const cfg = { ...def, ...activeProfile.avatarConfig };
       if (cfg.hair === "short") cfg.hair = "short_wavy";
+      if (cfg.expression === "smile") cfg.expression = "smile_right";
+      if (cfg.expression === "calm") cfg.expression = "lidded_calm";
+      if (cfg.expression === "wink") cfg.expression = "wink_smile";
       return cfg;
     }
     return def;
@@ -2511,15 +2514,14 @@ function initApp() {
     return `<div class="avatar-section"><span class="avatar-section-label">${label}</span><div class="swatch-grid">${dots}</div></div>`;
   }
 
-  function _thumbGrid(label, items, propName) {
+  function _thumbGrid(label, items, propName, focus = "face") {
     const cards = items.map(it => {
       const previewCfg = { ...draftAvatarConfig, [propName]: it.val };
       const isSelected = draftAvatarConfig[propName] === it.val;
-      const svg = window.BemLembradoAvatars.renderSvg(previewCfg, null, 52);
+      const svg = window.BemLembradoAvatars.renderSvg(previewCfg, null, 72, { framed: false, focus });
       return `
-        <button type="button" class="avatar-thumb-card ${isSelected ? "active" : ""}" data-prop="${propName}" data-val="${it.val}">
+        <button type="button" class="avatar-thumb-card ${isSelected ? "active" : ""}" data-prop="${propName}" data-val="${it.val}" title="${it.label}" aria-label="${it.label}">
           ${svg}
-          <span>${it.label}</span>
         </button>
       `;
     }).join("");
@@ -2536,27 +2538,34 @@ function initApp() {
     } else if (activeAvatarTab === "face") {
       html += _swatchRow("Cor dos olhos", AVATAR_EYE_COLORS, draftAvatarConfig.eyeColor, "eyeColor");
       html += _thumbGrid("Expressão", [
-        { val: "happy_open", label: "Alegre" },
-        { val: "smile", label: "Sorriso" },
-        { val: "calm", label: "Sereno" },
-        { val: "wink", label: "Piscadinha" }
-      ], "expression");
+        { val: "smile_right", label: "Sorriso Direita" },
+        { val: "smile_left", label: "Sorriso Esquerda" },
+        { val: "cheeky_grin", label: "Sorriso Fofo" },
+        { val: "happy_open", label: "Alegre Aberto" },
+        { val: "lidded_smile", label: "Pálpebra Leve" },
+        { val: "lidded_calm", label: "Olhar Sereno" },
+        { val: "wink_smile", label: "Piscadinha" },
+        { val: "smirk", label: "Sorriso de Canto" },
+        { val: "joy_closed", label: "Olhos Felizes" }
+      ], "expression", "face");
     } else if (activeAvatarTab === "hair") {
       html += _swatchRow("Cor do cabelo", AVATAR_HAIR_COLORS, draftAvatarConfig.hairColor, "hairColor");
-      html += _thumbGrid("Estilo de cabelo", [
+      html += _thumbGrid("Cabelo", [
         { val: "long_straight", label: "Longo Liso" },
         { val: "long_wavy", label: "Longo Ondulado" },
-        { val: "bob", label: "Chanel / Médio" },
-        { val: "bob_bangs", label: "Médio Franja" },
+        { val: "bob", label: "Chanel" },
+        { val: "bob_bangs", label: "Franja" },
+        { val: "side_sweep", label: "Lateral" },
         { val: "bun", label: "Coque Alto" },
         { val: "double_bun", label: "Dois Coques" },
         { val: "ponytail", label: "Rabo de Cavalo" },
         { val: "curly", label: "Cacheado" },
+        { val: "curly_long", label: "Cacheado Longo" },
         { val: "short_wavy", label: "Curto Clássico" },
         { val: "short_spiky", label: "Topete" },
         { val: "buzz", label: "Bem Curto" },
         { val: "bald", label: "Careca" }
-      ], "hair");
+      ], "hair", "hair");
     } else if (activeAvatarTab === "glasses") {
       html += _swatchRow("Cor dos óculos", AVATAR_GLASSES_COLORS, draftAvatarConfig.glassesColor, "glassesColor");
       html += _thumbGrid("Óculos", [
@@ -2564,26 +2573,26 @@ function initApp() {
         { val: "round", label: "Redondo" },
         { val: "square", label: "Quadrado" },
         { val: "sunglasses", label: "Escuros" }
-      ], "glasses");
+      ], "glasses", "glasses");
       html += _thumbGrid("Brincos", [
         { val: "none", label: "Sem brincos" },
         { val: "studs", label: "Pontinho" },
         { val: "hoops", label: "Argolas" }
-      ], "earrings");
+      ], "earrings", "glasses");
     } else if (activeAvatarTab === "outfit") {
       html += _swatchRow("Cor da roupa", AVATAR_SHIRT_COLORS, draftAvatarConfig.shirtColor, "shirtColor");
-      html += _thumbGrid("Modelo da roupa", [
+      html += _thumbGrid("Roupa", [
         { val: "turtleneck", label: "Gola Alta" },
         { val: "crew", label: "Camiseta" },
         { val: "vneck", label: "Gola V" },
         { val: "collar", label: "Colarinho" }
-      ], "shirtStyle");
+      ], "shirtStyle", "outfit");
       html += _thumbGrid("Barba ou bigode", [
         { val: "none", label: "Sem barba" },
         { val: "mustache", label: "Bigode" },
         { val: "goatee", label: "Cavanhaque" },
         { val: "beard", label: "Barba Cheia" }
-      ], "facialHair");
+      ], "facialHair", "face");
     }
 
     avatarTabContent.innerHTML = html;
