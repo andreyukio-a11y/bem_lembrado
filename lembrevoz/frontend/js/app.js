@@ -1069,22 +1069,76 @@ function initApp() {
   }
 
   const btnSaveCaregiverLink = document.getElementById("btn-save-caregiver-link");
+  const btnTestCaregiverZap = document.getElementById("btn-test-caregiver-zap");
+  const zapTestStatusMsg = document.getElementById("zap-test-status-msg");
+
+  async function saveCaregiverPhoneHelper(phone) {
+    activeProfile.cuidadorPhone = phone;
+    appSettings.cuidadorPhone = phone;
+    localStorage.setItem("bemlembrado_cuidador_phone", phone);
+    saveStoredProfiles(profilesList);
+    try {
+      await fetch("/api/user/update-phone", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user_id: activeProfile.id, phone: phone })
+      });
+    } catch (e) {}
+  }
+
   if (btnSaveCaregiverLink) {
     btnSaveCaregiverLink.addEventListener("click", async () => {
       const phone = inputCuidadorPhone ? inputCuidadorPhone.value.trim() : "";
-      if (phone) {
-        activeProfile.cuidadorPhone = phone;
-        appSettings.cuidadorPhone = phone;
-        localStorage.setItem("bemlembrado_cuidador_phone", phone);
-        saveStoredProfiles(profilesList);
-        try {
-          await fetch("/api/user/update-phone", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ user_id: activeProfile.id, phone: phone })
-          });
-        } catch (e) {}
-        alert("Número de WhatsApp salvo com sucesso!");
+      if (!phone) {
+        alert("Digite o número do WhatsApp com DDD (ex: 11992246493).");
+        return;
+      }
+      await saveCaregiverPhoneHelper(phone);
+      if (zapTestStatusMsg) {
+        zapTestStatusMsg.textContent = "Telefone salvo! Clique em 'Testar' para confirmar o recebimento.";
+        zapTestStatusMsg.style.color = "var(--primary)";
+      }
+      alert("Número de WhatsApp salvo com sucesso!");
+    });
+  }
+
+  if (btnTestCaregiverZap) {
+    btnTestCaregiverZap.addEventListener("click", async () => {
+      const phone = inputCuidadorPhone ? inputCuidadorPhone.value.trim() : (activeProfile.cuidadorPhone || "");
+      if (!phone) {
+        alert("Digite o número com DDD antes de testar.");
+        return;
+      }
+      btnTestCaregiverZap.disabled = true;
+      btnTestCaregiverZap.textContent = "Enviando...";
+      if (zapTestStatusMsg) {
+        zapTestStatusMsg.textContent = "Conectando ao WhatsApp (pode levar até 40s na primeira vez)...";
+        zapTestStatusMsg.style.color = "var(--text-secondary)";
+      }
+      await saveCaregiverPhoneHelper(phone);
+      try {
+        const resp = await fetch("/api/notify/whatsapp-alert", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            cuidador_phone: phone,
+            patient_name: activeProfile.dependenteName || "seu familiar",
+            action: "teste"
+          })
+        });
+        const resData = await resp.json();
+        if (zapTestStatusMsg) {
+          zapTestStatusMsg.textContent = resData.message || (resData.success ? "Enviado!" : "Falha no envio.");
+          zapTestStatusMsg.style.color = resData.success ? "#16a34a" : "#ef4444";
+        }
+      } catch (err) {
+        if (zapTestStatusMsg) {
+          zapTestStatusMsg.textContent = "Erro de rede ao tentar enviar teste.";
+          zapTestStatusMsg.style.color = "#ef4444";
+        }
+      } finally {
+        btnTestCaregiverZap.disabled = false;
+        btnTestCaregiverZap.textContent = "Testar";
       }
     });
   }
@@ -1125,12 +1179,13 @@ function initApp() {
         let targetDepName = "";
         let targetDepId = "";
 
-        // 1. Tenta vincular via API no servidor
+        // 1. Tenta vincular via API no servidor (já garante atualização do telefone do cuidador se informado)
         try {
+          const phoneToSend = (inputCuidadorPhone && inputCuidadorPhone.value.trim()) || activeProfile.cuidadorPhone || appSettings.cuidadorPhone || "";
           const resp = await fetch("/api/user/link-care", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ user_id: activeProfile.id, care_code: codeVal })
+            body: JSON.stringify({ user_id: activeProfile.id, care_code: codeVal, phone: phoneToSend })
           });
           const resData = await resp.json();
           if (resp.ok && resData.success) {
@@ -1645,7 +1700,7 @@ function initApp() {
       || "";
 
     try {
-      await fetch("/api/notify/whatsapp-alert", {
+      const resp = await fetch("/api/notify/whatsapp-alert", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1656,7 +1711,13 @@ function initApp() {
           action: action
         })
       });
-      console.log(`[WhatsApp Alert] Alerta '${action}' disparado.`);
+      const resData = await resp.json();
+      console.log("[WhatsApp Alert]", resData);
+      if (voiceStatus) {
+        voiceStatus.textContent = resData.success
+          ? "Aviso enviado para o WhatsApp do cuidador."
+          : (resData.message || "Configure o WhatsApp nas Configurações do cuidador.");
+      }
     } catch (err) {
       console.error("[WhatsApp Alert] Erro ao disparar alerta:", err);
     }

@@ -123,9 +123,9 @@ def _call_gemini_api(transcription: str, current_time: datetime, api_key: str = 
 
     active_key = api_key or get_gemini_api_key() or GEMINI_API_KEY
     models_to_try = [
-        "gemini-2.5-flash",
-        "gemini-2.0-flash",
-        "gemini-3-flash-preview",
+        "gemini-3.8-flash",
+        "gemini-3.7-flash",
+        "gemini-3.5-flash",
         "gemini-flash-latest"
     ]
     
@@ -240,9 +240,9 @@ def split_multiple_intents(text: str) -> list:
     )
 
     # 3. Quebras por novas orações de ação com conjunção 'e' ou 'aí' ou vírgula
-    temporal_prefix = r'(?:(?:(?:na|no|em|neste|nesta|pr[oó]xim[ao])\s+)?(?:hoje|amanh[aã]|depois\s+de\s+amanh[aã]|segunda(?:-feira)?|ter[cç]a(?:-feira)?|quarta(?:-feira)?|quinta(?:-feira)?|sexta(?:-feira)?|s[aá]bado|domingo|[aàá]s?\s*\d{1,2}(?:[:h]\d{2})?(?:\s*(?:da\s+manh[aã]|da\s+tarde|da\s+noite))?)\s+)*'
+    temporal_prefix = r'(?:(?:(?:da|do|na|no|em|neste|nesta|pr[oó]xim[ao])\s+)*(?:hoje|amanh[aã]|depois\s+de\s+amanh[aã]|segunda(?:-feira)?|ter[cç]a(?:-feira)?|quarta(?:-feira)?|quinta(?:-feira)?|sexta(?:-feira)?|s[aá]bado|domingo|[aàá]s?\s*\d{1,2}(?:[:h]\d{2})?(?:\s*(?:da\s+manh[aã]|da\s+tarde|da\s+noite))?)\s+)*'
 
-    actions = r'(?:eu\s+)?(?:tenho\s+(?:que|de|um|uma)?|preciso\s+(?:de)?|vou\s+|quero\s+|lembrar\s+(?:de)?|n[aã]o\s+esquecer\s+(?:de)?|tomar\s+|beber\s+|pingar\s+|aplicar\s+|passar\s+|almo[cç]ar\s*|jantar\s*|fazer\s+|limpar\s+|lavar\s+|comprar\s+|pagar\s+|ligar\s+|buscar\s+|levar\s+|visitar\s+|caminhar\s+|estudar\s+|trabalhar\s+|dar\s+|ir\s+(?:ao?|para|na|no)?|consulta\s+|reuni[aã]o\s+|prova\s+|teste\s+|aula\s+|treino\s+|dentista\s+|m[eé]dico\s+|(?:o\s+|a\s+|um\s+|uma\s+)?(?:rem[eé]dio|medicamento|comprimido|gotas?|dose)\b)'
+    actions = r'(?:eu\s+)?(?:tenho\s+(?:que|de|um|uma)?|preciso\s+(?:de)?|vou\s+|quero\s+|lembrar\s+(?:de)?|n[aã]o\s+esquecer\s+(?:de)?|verificar\s+|checar\s+|conferir\s+|confirmar\s+|acompanhar\s+|perguntar\s+|avisar\s+|tomar\s+|beber\s+|pingar\s+|aplicar\s+|passar\s+|almo[cç]ar\s*|jantar\s*|fazer\s+|limpar\s+|lavar\s+|comprar\s+|pagar\s+|ligar\s+|buscar\s+|levar\s+|visitar\s+|caminhar\s+|estudar\s+|trabalhar\s+|dar\s+|ir\s+(?:ao?|para|na|no)?|consulta\s+|reuni[aã]o\s+|prova\s+|teste\s+|aula\s+|treino\s+|dentista\s+|m[eé]dico\s+|(?:o\s+|a\s+|um\s+|uma\s+)?(?:rem[eé]dio|medicamento|comprimido|gotas?|dose)\b)'
 
     s = re.sub(
         r'\s*(?:,\s*|\s+e\s+a[ií]\s+|\s+a[ií]\s+|\s+e\s+)(?=' + temporal_prefix + actions + r')\b',
@@ -267,7 +267,7 @@ def split_multiple_intents(text: str) -> list:
         flags=re.IGNORECASE
     )
 
-    time_ending = r'(\b(?:da\s+tarde|da\s+noite|da\s+manh[aã]|da\s+madrugada|e\s+meia|horas?)|\b\d{1,2}h(?:\d{2})?|\b\d{1,2}:\d{2}|\b[aàá]s?\s+\d{1,2})'
+    time_ending = r'(\b(?:da\s+tarde|da\s+noite|da\s+manh[aã]|da\s+madrugada|e\s+meia|horas?|(?:segunda|ter[cç]a|quarta|quinta|sexta)(?:-feira)?|s[aá]bado|domingo)|\b\d{1,2}h(?:\d{2})?|\b\d{1,2}:\d{2}|\b[aàá]s?\s+\d{1,2})'
 
     # 6. Quebras automáticas quando um novo dia/indicador temporal começa após um horário anterior (MESMO SEM 'e' ou vírgula)
     temporal_starter = r'(?:(?:(?:na|no|em|neste|nesta|pr[oó]xim[ao])\s+)?(?:hoje|amanh[aã]|depois\s+de\s+amanh[aã]|segunda(?:-feira)?|ter[cç]a(?:-feira)?|quarta(?:-feira)?|quinta(?:-feira)?|sexta(?:-feira)?|s[aá]bado|domingo))\b'
@@ -369,8 +369,13 @@ def _rule_based_single_extraction(transcription: str, current_time: datetime) ->
         "festa", "missa", "culto", "banco", "cartorio", "exame", "teste"
     ]
     
+    is_verification_task = bool(re.search(
+        r'\b(?:verificar|checar|conferir|confirmar|acompanhar|perguntar|avisar|ver\s+se|saber\s+se)\b',
+        text_norm
+    ))
+
     categoria = "tarefa"
-    if any(re.search(r'\b' + p + r'\b', text_norm) for p in palavras_medicacao):
+    if not is_verification_task and any(re.search(r'\b' + p + r'\b', text_norm) for p in palavras_medicacao):
         categoria = "medicacao"
     elif any(re.search(r'\b' + p + r'\b', text_norm) for p in palavras_compromisso):
         categoria = "compromisso"
@@ -602,7 +607,7 @@ def clean_concise_title(transcription: str, categoria: str = "tarefa") -> str:
         r'\b(?:a|a meia|meia)[\s-]noite\b',
         r'\b(?:[aàá]s?\s*)?(?:\d{1,2}|uma|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|onze|doze)(?:[:h]\d{2})?(?:\s*(?:h|horas?|hrs?))?(?:\s*e\s*(?:meia|\d{1,2}))?(?:\s*(?:da\s+tarde|da\s+noite|da\s+manh[aã]|da\s+madrugada|a\s+noite|a\s+tarde|de\s+tarde|de\s+noite|de\s+manh[aã]|pela\s+manh[aã]|pela\s+tarde|pela\s+noite))?\b',
         r'\b(?:de|pela|na|a|da)?\s*(?:manh[aã]|tarde|noite|madrugada)\b',
-        r'\b(?:na|no|nesta|neste|pr[oó]xim[ao])?\s*(?:segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo)(?:-feira)?\b',
+        r'\b(?:(?:da|do|na|no|nesta|neste)\s+)?(?:pr[oó]xim[ao]\s+)?(?:segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo)(?:-feira)?\b',
         r'\b(?:das|de)\s*(?:\d{1,2}|uma|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|onze|doze)(?:[h:]\d{2})?\s*(?:[aàá]s?|at[eé]|at[eé]\s+[aàá]s?|a)\s*(?:\d{1,2}|uma|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|onze|doze)(?:[h:]\d{2})?\b',
         r'\bdaqui\s+a\s+\d+\s*(?:minutos?|horas?|dias?)\b',
         r'\bem\s+\d+\s*(?:minutos?|horas?|dias?)\b',
@@ -623,6 +628,8 @@ def clean_concise_title(transcription: str, categoria: str = "tarefa") -> str:
 
     # Mapeia ações e expressões coloquiais para títulos elegantes e profissionais
     colloquial_actions = [
+        (r'^(?:verificar|checar|conferir|confirmar|ver)\s+se\s+(?:o|a)?\s*([a-zA-ZÀ-ÿ]+)\s+tomou\s+(?:o\s+|a\s+)?(.*)', r'Verificar \2 de \1'),
+        (r'^(?:verificar|checar|conferir|confirmar|ver)\s+se\s+(?:o\s+|a\s+)?(.*)', r'Verificar se \1'),
         (r'^(?:ir\s+(?:na|no|em|para|a|pra)\s+casa\s+d[ao]\s+)(.*)', r'Visitar \1'),
         (r'^(?:ir\s+(?:na|no|em|ao|[aà]|pra)\s+)(.*)', r'Ir a \1'),
         (r'^(?:passar\s+(?:na|no|em)\s+)(.*)', r'\1'),

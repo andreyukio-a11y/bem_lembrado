@@ -224,12 +224,14 @@
           <div class="settings-option" style="flex-direction: column; align-items: stretch; gap: 6px; padding: 10px 14px; margin-top: 6px;">
             <div class="settings-option-text">
               <h4 style="margin: 0; font-size: 0.88rem;">WhatsApp para Alertas</h4>
-              <p style="margin: 2px 0 0; font-size: 0.76rem;">Número com DDD para avisos automáticos:</p>
+              <p style="margin: 2px 0 0; font-size: 0.76rem;">Número com DDD (ex: 11992246493 ou +5511992246493):</p>
             </div>
-            <div style="display: flex; gap: 8px; align-items: center; margin-top: 2px;">
-              <input type="tel" id="input-cuidador-phone" class="settings-input" placeholder="Ex: 11992246493" style="padding: 6px 10px; font-size: 0.85rem;">
-              <button id="btn-save-caregiver-link" class="btn-primary" style="padding: 6px 14px; font-size: 0.8rem; white-space: nowrap;">Salvar</button>
+            <div style="display: flex; gap: 6px; align-items: center; margin-top: 2px;">
+              <input type="tel" id="input-cuidador-phone" class="settings-input" placeholder="Ex: 11992246493" style="padding: 6px 10px; font-size: 0.85rem; flex: 1; min-width: 0;">
+              <button id="btn-save-caregiver-link" class="btn-primary" style="padding: 6px 12px; font-size: 0.78rem; white-space: nowrap;">Salvar</button>
+              <button id="btn-test-caregiver-zap" class="btn-primary" style="padding: 6px 12px; font-size: 0.78rem; white-space: nowrap; background: #16a34a;">Testar</button>
             </div>
+            <p id="zap-test-status-msg" style="font-size: 0.76rem; margin: 2px 0 0; color: var(--text-secondary);"></p>
           </div>
         </div>
 
@@ -685,8 +687,8 @@
     </div>
 
     <!-- Scripts da Aplicação -->
-    <script src="js/notifications.js?v=20261125_02"></script>
-    <script src="js/voice.js?v=20261125_02"></script>
-    <script src="js/app.js?v=20261125_02"></script>
+    <script src="js/notifications.js?v=20261201_02"></script>
+    <script src="js/voice.js?v=20261201_02"></script>
+    <script src="js/app.js?v=20261201_02"></script>
   </body>
 </html>

@@ -93,10 +93,13 @@ def auth_login(req: LoginRequest):
 class LinkCareRequest(BaseModel):
     user_id: str
     care_code: str
+    phone: Optional[str] = ""
 
 @app.post("/api/user/link-care")
 def api_link_care(req: LinkCareRequest):
     try:
+        if req.phone and req.phone.strip():
+            update_user_phone(req.user_id, req.phone.strip())
         res = link_care_code(req.user_id, req.care_code)
         return res
     except ValueError as e:
@@ -131,41 +134,37 @@ def api_update_phone(req: UpdatePhoneRequest):
     updated = update_user_phone(req.user_id, req.phone)
     return {"success": True, "updated": updated}
 
-class WhatsAppAlertRequest(BaseModel):
-    patient_id: Optional[str] = ""
-    cuidador_phone: Optional[str] = ""
-    patient_name: Optional[str] = "Pessoa Cuidada"
-    med_name: Optional[str] = "medicamento"
-    action: Optional[str] = "adiado"
+def normalize_whatsapp_phone(raw_input: str) -> str:
+    """
+    Normaliza telefone para o padrão internacional do WhatsApp:
+    - Respeita prefixo explícito com '+' (ex: +55 11..., +1 415..., +351...)
+    - Para números brasileiros sem '+', remove '0' inicial de operadora/DDD e adiciona DDI '55'
+      para números com 10 ou 11 dígitos (incluindo DDD 55 do RS).
+    """
+    txt = (raw_input or "").strip()
+    if not txt:
+        return ""
+    has_plus = txt.startswith("+")
+    digits = re.sub(r'\D', '', txt)
+    if not digits:
+        return ""
+    if has_plus:
+        return digits
+    digits = digits.lstrip("0")
+    if len(digits) in (10, 11):
+        return "55" + digits
+    return digits
 
-@app.post("/api/notify/whatsapp-alert")
-def send_whatsapp_alert(req: WhatsAppAlertRequest, background_tasks: BackgroundTasks):
-    db_phone = get_caregiver_phone_for_patient(req.patient_id) if req.patient_id else ""
-    raw_phone = re.sub(r'\D', '', db_phone or req.cuidador_phone or "")
-    if not raw_phone:
-        return {"success": False, "message": "Nenhum telefone de cuidador vinculado ou configurado."}
-    
-    if not raw_phone.startswith("55"):
-        raw_phone = "55" + raw_phone
-        
-    patient = req.patient_name or "sua pessoa cuidada"
-    med = req.med_name or "o medicamento agendado"
-    
-    if req.action == "sem_resposta":
-        msg = f"🚨 *Alerta de Segurança - Bem Lembrado*\n\nOlá! O alarme do medicamento *{med}* de *{patient}* tocou no horário e não houve confirmação no aplicativo após 1 minuto.\n\nPor favor, entre em contato ou verifique se está tudo bem com ela. 💙"
-    else:
-        msg = f"⚠️ *Aviso de Medicação - Bem Lembrado*\n\nOlá! A pessoa cuidada *{patient}* acabou de clicar em *'Ainda não tomei / Lembrar depois'* para o medicamento *{med}*.\n\nFique atento para acompanhar a próxima dose! 💙"
+def _send_evolution_message(raw_phone: str, msg: str) -> tuple[bool, str]:
+    """Envia mensagem via Evolution API tratando cold-start do Render Free com retry."""
+    import time
+    evo_url = os.getenv("EVOLUTION_API_URL", "https://evolution-api-o3ku.onrender.com/message/sendText/bemlembrado")
+    evo_key = os.getenv("EVOLUTION_API_KEY", "bemlembrado_segredo_2026")
+    body_bytes = json.dumps({"number": raw_phone, "text": msg}, ensure_ascii=False).encode("utf-8")
 
-    def _do_send():
+    last_err = ""
+    for attempt in range(2):
         try:
-            evo_url = os.getenv("EVOLUTION_API_URL", "https://evolution-api-o3ku.onrender.com/message/sendText/bemlembrado")
-            evo_key = os.getenv("EVOLUTION_API_KEY", "bemlembrado_segredo_2026")
-            
-            body_bytes = json.dumps({
-                "number": raw_phone,
-                "text": msg
-            }, ensure_ascii=False).encode("utf-8")
-            
             http_req = urllib.request.Request(
                 evo_url,
                 data=body_bytes,
@@ -176,13 +175,52 @@ def send_whatsapp_alert(req: WhatsAppAlertRequest, background_tasks: BackgroundT
                 },
                 method="POST"
             )
-            with urllib.request.urlopen(http_req, timeout=30) as r:
-                print(f"✅ WhatsApp enviado para {raw_phone}: status {r.status}")
+            with urllib.request.urlopen(http_req, timeout=55) as r:
+                print(f"✅ WhatsApp enviado para {raw_phone} (tentativa {attempt + 1}): status {r.status}")
+                return True, f"Enviado (status {r.status})"
         except Exception as e:
-            print(f"⚠️ Erro ao enviar WhatsApp via Evolution API: {e}")
+            last_err = str(e)
+            print(f"⚠️ Tentativa {attempt + 1} falhou ao enviar WhatsApp ({raw_phone}): {e}")
+            if attempt == 0:
+                time.sleep(3)
+    return False, last_err
 
-    background_tasks.add_task(_do_send)
-    return {"success": True, "message": "Alerta enviado para o cuidador via WhatsApp"}
+class WhatsAppAlertRequest(BaseModel):
+    patient_id: Optional[str] = ""
+    cuidador_phone: Optional[str] = ""
+    patient_name: Optional[str] = "Pessoa Cuidada"
+    med_name: Optional[str] = "medicamento"
+    action: Optional[str] = "adiado"
+
+@app.post("/api/notify/whatsapp-alert")
+def send_whatsapp_alert(req: WhatsAppAlertRequest, background_tasks: BackgroundTasks):
+    db_phone = get_caregiver_phone_for_patient(req.patient_id) if req.patient_id else ""
+    raw_phone = normalize_whatsapp_phone(db_phone or req.cuidador_phone or "")
+    if not raw_phone or len(raw_phone) < 10:
+        return {
+            "success": False,
+            "message": "Nenhum telefone de cuidador vinculado ou válido. Cadastre o WhatsApp com DDD nas Configurações do cuidador."
+        }
+
+    patient = req.patient_name or "sua pessoa cuidada"
+    med = req.med_name or "o medicamento agendado"
+
+    if req.action == "teste":
+        msg = f"✅ *Teste de Alerta - Bem Lembrado*\n\nSeu número (+{raw_phone}) está conectado e pronto para receber avisos automáticos quando *{patient}* adiar ou não confirmar um medicamento! 💙"
+        ok, info = _send_evolution_message(raw_phone, msg)
+        return {
+            "success": ok,
+            "target_phone": raw_phone,
+            "message": f"Mensagem de teste enviada para +{raw_phone}!" if ok else f"Falha ao enviar para +{raw_phone}: {info}"
+        }
+
+    if req.action == "sem_resposta":
+        msg = f"🚨 *Alerta de Segurança - Bem Lembrado*\n\nOlá! O alarme do medicamento *{med}* de *{patient}* tocou no horário e não houve confirmação no aplicativo após 1 minuto.\n\nPor favor, entre em contato ou verifique se está tudo bem com ela. 💙"
+    else:
+        msg = f"⚠️ *Aviso de Medicação - Bem Lembrado*\n\nOlá! A pessoa cuidada *{patient}* acabou de clicar em *'Ainda não tomei / Lembrar depois'* para o medicamento *{med}*.\n\nFique atento para acompanhar a próxima dose! 💙"
+
+    background_tasks.add_task(_send_evolution_message, raw_phone, msg)
+    return {"success": True, "target_phone": raw_phone, "message": f"Alerta enviado para o cuidador (+{raw_phone}) via WhatsApp"}
 
 @app.get("/api/items")
 def get_items(usuario_id: Optional[str] = None, dependente_id: Optional[str] = None):
