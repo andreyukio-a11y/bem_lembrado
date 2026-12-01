@@ -24,21 +24,28 @@ class BemLembradoWidgetProvider : AppWidgetProvider() {
     }
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        for (appWidgetId in appWidgetIds) {
-            updateWidgetData(context, appWidgetManager, appWidgetId)
+        val pendingResult = goAsync()
+        fetchAndUpdateWidgets(context, appWidgetManager, appWidgetIds, false) {
+            pendingResult.finish()
         }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        super.onReceive(context, intent)
         if (intent.action == ACTION_REFRESH) {
             val manager = AppWidgetManager.getInstance(context)
             val ids = manager.getAppWidgetIds(ComponentName(context, BemLembradoWidgetProvider::class.java))
-            onUpdate(context, manager, ids)
+            if (ids.isNotEmpty()) {
+                val pendingResult = goAsync()
+                fetchAndUpdateWidgets(context, manager, ids, true) {
+                    pendingResult.finish()
+                }
+            }
+            return
         }
+        super.onReceive(context, intent)
     }
 
-    private fun updateWidgetData(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int) {
+    private fun buildBaseRemoteViews(context: Context): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.widget_bem_lembrado)
 
         // Clique no corpo do widget abre o app
@@ -59,7 +66,7 @@ class BemLembradoWidgetProvider : AppWidgetProvider() {
         )
         views.setOnClickPendingIntent(R.id.btn_widget_mic, micPending)
 
-        // Botão Atualizar recarrega o próximo lembrete
+        // Botão Atualizar recarrega imediatamente do servidor
         val refreshIntent = Intent(context, BemLembradoWidgetProvider::class.java).apply {
             action = ACTION_REFRESH
         }
@@ -68,21 +75,41 @@ class BemLembradoWidgetProvider : AppWidgetProvider() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         views.setOnClickPendingIntent(R.id.btn_widget_refresh, refreshPending)
+        return views
+    }
 
-        appWidgetManager.updateAppWidget(appWidgetId, views)
+    private fun fetchAndUpdateWidgets(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray,
+        showLoading: Boolean,
+        onDone: () -> Unit
+    ) {
+        val initialViews = buildBaseRemoteViews(context)
+        if (showLoading) {
+            initialViews.setTextViewText(R.id.widget_next_time, "Atualizando...")
+        }
+        for (id in appWidgetIds) {
+            appWidgetManager.updateAppWidget(id, initialViews)
+        }
 
-        // Busca resumo atualizado em background
         val prefs = context.getSharedPreferences("BemLembradoPrefs", Context.MODE_PRIVATE)
         val userId = prefs.getString("usuario_id", "idoso") ?: "idoso"
+        val depId = prefs.getString("dependente_id", "") ?: ""
 
         executor.execute {
             try {
                 val encodedId = URLEncoder.encode(userId, "UTF-8")
-                val url = URL("https://bem-lembrado.onrender.com/api/widget/summary?usuario_id=$encodedId")
-                val conn = url.openConnection() as HttpURLConnection
+                var urlStr = "https://bem-lembrado.onrender.com/api/widget/summary?usuario_id=$encodedId"
+                if (depId.isNotEmpty()) {
+                    urlStr += "&dependente_id=" + URLEncoder.encode(depId, "UTF-8")
+                }
+
+                val conn = URL(urlStr).openConnection() as HttpURLConnection
                 conn.requestMethod = "GET"
-                conn.connectTimeout = 10000
-                conn.readTimeout = 10000
+                conn.setRequestProperty("User-Agent", "BemLembradoAndroid/1.0")
+                conn.connectTimeout = 20000
+                conn.readTimeout = 20000
 
                 if (conn.responseCode == 200) {
                     val body = conn.inputStream.bufferedReader().use { it.readText() }
@@ -108,17 +135,34 @@ class BemLembradoWidgetProvider : AppWidgetProvider() {
                     }
 
                     mainHandler.post {
-                        views.setTextViewText(R.id.widget_badge, "$pendingCount pendentes")
-                        views.setTextViewText(R.id.widget_next_title, titleText)
-                        views.setTextViewText(R.id.widget_next_time, timeText)
-                        appWidgetManager.updateAppWidget(appWidgetId, views)
+                        val updatedViews = buildBaseRemoteViews(context)
+                        updatedViews.setTextViewText(R.id.widget_badge, "$pendingCount pendentes")
+                        updatedViews.setTextViewText(R.id.widget_next_title, titleText)
+                        updatedViews.setTextViewText(R.id.widget_next_time, timeText)
+                        for (id in appWidgetIds) {
+                            appWidgetManager.updateAppWidget(id, updatedViews)
+                        }
+                        onDone()
+                    }
+                } else {
+                    mainHandler.post {
+                        val errViews = buildBaseRemoteViews(context)
+                        errViews.setTextViewText(R.id.widget_next_time, "Toque em Atualizar")
+                        for (id in appWidgetIds) {
+                            appWidgetManager.updateAppWidget(id, errViews)
+                        }
+                        onDone()
                     }
                 }
                 conn.disconnect()
             } catch (_: Exception) {
                 mainHandler.post {
-                    views.setTextViewText(R.id.widget_next_time, "Toque em Atualizar")
-                    appWidgetManager.updateAppWidget(appWidgetId, views)
+                    val errViews = buildBaseRemoteViews(context)
+                    errViews.setTextViewText(R.id.widget_next_time, "Aguardando servidor...")
+                    for (id in appWidgetIds) {
+                        appWidgetManager.updateAppWidget(id, errViews)
+                    }
+                    onDone()
                 }
             }
         }

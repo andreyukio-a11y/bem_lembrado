@@ -482,6 +482,15 @@ function initApp() {
     });
   }
 
+  function syncNativeAndroidWidget() {
+    try {
+      if (window.AndroidBridge && window.AndroidBridge.syncProfile) {
+        const depId = activeProfile.role === "cuidador" ? (activeProfile.dependenteId || "idoso") : "";
+        window.AndroidBridge.syncProfile(activeProfile.id || "idoso", depId);
+      }
+    } catch (e) {}
+  }
+
   function switchActiveProfile(pId) {
     const found = profilesList.find(p => p.id === pId);
     if (!found) return;
@@ -494,6 +503,7 @@ function initApp() {
     }
     applySettings();
     renderProfilesModalList();
+    syncNativeAndroidWidget();
     loadItems();
   }
 
@@ -1883,6 +1893,8 @@ function initApp() {
       renderFeed();
       // Agenda alarmes para todas as medicações pendentes
       scheduleAllAlarms(allLoadedItems);
+      // Atualiza o Widget nativo do Android (se rodando via APK)
+      syncNativeAndroidWidget();
     } catch (e) {
       console.error("Erro ao carregar itens:", e);
     }

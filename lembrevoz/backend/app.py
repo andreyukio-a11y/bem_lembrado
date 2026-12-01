@@ -229,15 +229,23 @@ def get_items(usuario_id: Optional[str] = None, dependente_id: Optional[str] = N
 @app.get("/api/widget/summary")
 def widget_summary(usuario_id: Optional[str] = None, dependente_id: Optional[str] = None):
     """Resumo compacto para Widget de tela inicial e Smartwatch."""
+    from datetime import datetime, timedelta, timezone
     items = list_items(usuario_id=usuario_id, dependente_id=dependente_id)
     pending = [i for i in items if i.get("status") != "concluido"]
     meds_total = [i for i in items if i.get("categoria") == "medicacao"]
     meds_taken = [i for i in meds_total if i.get("confirmado_tomado") == 1 or i.get("status") == "concluido"]
 
-    # Ordena pendentes pelo horário alvo mais próximo
+    brt = timezone(timedelta(hours=-3))
+    recent_cutoff = (datetime.now(brt).replace(tzinfo=None) - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%S")
+
+    # Prioriza itens próximos (a partir de 2h atrás em diante), depois sem horário, depois antigos atrasados
     def _sort_key(item):
         dt = item.get("data_hora_alvo")
-        return (0, dt) if dt else (1, "9999-12-31T23:59:59")
+        if not dt:
+            return (1, "9999-12-31T23:59:59")
+        if dt >= recent_cutoff:
+            return (0, dt)
+        return (2, dt)
 
     pending_sorted = sorted(pending, key=_sort_key)
     next_item = pending_sorted[0] if pending_sorted else None

@@ -8,6 +8,9 @@ on:
       - '.github/workflows/build-android-apk.yml'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -31,8 +34,21 @@ jobs:
         working-directory: android-app
         run: gradle assembleDebug --no-daemon
 
+      - name: Copy and rename APK
+        run: cp android-app/app/build/outputs/apk/debug/app-debug.apk BemLembrado.apk
+
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: BemLembrado-App-e-Widget-APK
-          path: android-app/app/build/outputs/apk/debug/app-debug.apk
+          path: BemLembrado.apk
+
+      - name: Publish Direct Download Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view v1.0-latest >/dev/null 2>&1; then
+            gh release upload v1.0-latest BemLembrado.apk --clobber
+          else
+            gh release create v1.0-latest BemLembrado.apk --title "Bem Lembrado (App + Widget Android)" --notes "Download direto do aplicativo Android com Widget nativo de tela inicial integrado."
+          fi

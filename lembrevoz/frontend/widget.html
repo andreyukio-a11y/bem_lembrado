@@ -168,10 +168,10 @@
     setInterval(updateClock, 10000);
 
     function getActiveUserParams() {
-      const userId = localStorage.getItem("bemlembrado_profile") || "idoso";
+      const userId = localStorage.getItem("bemlembrado_active_id_v3") || localStorage.getItem("bemlembrado_profile") || "idoso";
       let depId = "";
       try {
-        const profiles = JSON.parse(localStorage.getItem("bemlembrado_profiles_list") || "[]");
+        const profiles = JSON.parse(localStorage.getItem("bemlembrado_profiles_list_v3") || localStorage.getItem("bemlembrado_profiles_list") || "[]");
         const active = profiles.find(p => p.id === userId);
         if (active && active.role === "cuidador") {
           depId = active.dependenteId || "idoso";

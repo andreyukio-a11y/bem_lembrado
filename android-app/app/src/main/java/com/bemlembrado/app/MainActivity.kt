@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
@@ -22,6 +23,20 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private val baseUrl = "https://bem-lembrado.onrender.com"
+
+    inner class AndroidBridge {
+        @JavascriptInterface
+        fun syncProfile(userId: String?, dependenteId: String?) {
+            val cleanUser = userId?.takeIf { it.isNotBlank() && it != "null" } ?: "idoso"
+            val cleanDep = dependenteId?.takeIf { it.isNotBlank() && it != "null" } ?: ""
+            getSharedPreferences("BemLembradoPrefs", Context.MODE_PRIVATE)
+                .edit()
+                .putString("usuario_id", cleanUser)
+                .putString("dependente_id", cleanDep)
+                .apply()
+            triggerWidgetRefresh()
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -39,6 +54,8 @@ class MainActivity : AppCompatActivity() {
         settings.mediaPlaybackRequiresUserGesture = false
         settings.allowFileAccess = true
 
+        webView.addJavascriptInterface(AndroidBridge(), "AndroidBridge")
+
         webView.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) {
                 runOnUiThread {
@@ -50,19 +67,18 @@ class MainActivity : AppCompatActivity() {
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                // Sincroniza usuário logado para o Widget da tela inicial exibir os dados certos
-                view?.evaluateJavascript(
-                    "(function(){ return localStorage.getItem('bemlembrado_profile') || 'idoso'; })()"
-                ) { rawVal ->
-                    val cleanId = rawVal?.trim('"') ?: "idoso"
-                    if (cleanId.isNotEmpty() && cleanId != "null") {
-                        getSharedPreferences("BemLembradoPrefs", Context.MODE_PRIVATE)
-                            .edit()
-                            .putString("usuario_id", cleanId)
-                            .apply()
-                        triggerWidgetRefresh()
-                    }
-                }
+                val js = """
+                    (function(){
+                        try {
+                            var uid = localStorage.getItem('bemlembrado_active_id_v3') || 'idoso';
+                            var list = JSON.parse(localStorage.getItem('bemlembrado_profiles_list_v3') || '[]');
+                            var p = list.find(function(x){ return x.id === uid; });
+                            var dep = (p && p.role === 'cuidador') ? (p.dependenteId || 'idoso') : '';
+                            if (window.AndroidBridge) window.AndroidBridge.syncProfile(uid, dep);
+                        } catch(e) {}
+                    })()
+                """.trimIndent()
+                view?.evaluateJavascript(js, null)
             }
         }
 
