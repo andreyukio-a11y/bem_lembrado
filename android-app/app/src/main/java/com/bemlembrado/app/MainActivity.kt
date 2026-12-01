@@ -27,14 +27,14 @@ class MainActivity : AppCompatActivity() {
     inner class AndroidBridge {
         @JavascriptInterface
         fun syncProfile(userId: String?, dependenteId: String?) {
-            val cleanUser = userId?.takeIf { it.isNotBlank() && it != "null" } ?: "idoso"
+            val cleanUser = userId?.takeIf { it.isNotBlank() && it != "null" } ?: ""
             val cleanDep = dependenteId?.takeIf { it.isNotBlank() && it != "null" } ?: ""
             getSharedPreferences("BemLembradoPrefs", Context.MODE_PRIVATE)
                 .edit()
                 .putString("usuario_id", cleanUser)
                 .putString("dependente_id", cleanDep)
                 .apply()
-            triggerWidgetRefresh()
+            runOnUiThread { triggerWidgetRefresh() }
         }
     }
 
@@ -53,6 +53,8 @@ class MainActivity : AppCompatActivity() {
         settings.databaseEnabled = true
         settings.mediaPlaybackRequiresUserGesture = false
         settings.allowFileAccess = true
+        settings.cacheMode = WebSettings.LOAD_NO_CACHE
+        webView.clearCache(true)
 
         webView.addJavascriptInterface(AndroidBridge(), "AndroidBridge")
 
@@ -70,11 +72,11 @@ class MainActivity : AppCompatActivity() {
                 val js = """
                     (function(){
                         try {
-                            var uid = localStorage.getItem('bemlembrado_active_id_v3') || 'idoso';
+                            var uid = localStorage.getItem('bemlembrado_active_id_v3') || '';
                             var list = JSON.parse(localStorage.getItem('bemlembrado_profiles_list_v3') || '[]');
                             var p = list.find(function(x){ return x.id === uid; });
-                            var dep = (p && p.role === 'cuidador') ? (p.dependenteId || 'idoso') : '';
-                            if (window.AndroidBridge) window.AndroidBridge.syncProfile(uid, dep);
+                            var dep = (p && p.role === 'cuidador') ? (p.dependenteId || '') : '';
+                            if (window.AndroidBridge && uid) window.AndroidBridge.syncProfile(uid, dep);
                         } catch(e) {}
                     })()
                 """.trimIndent()

@@ -13,6 +13,9 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 
 class BemLembradoWidgetProvider : AppWidgetProvider() {
@@ -48,7 +51,6 @@ class BemLembradoWidgetProvider : AppWidgetProvider() {
     private fun buildBaseRemoteViews(context: Context): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.widget_bem_lembrado)
 
-        // Clique no corpo do widget abre o app
         val openAppIntent = Intent(context, MainActivity::class.java)
         val openPending = PendingIntent.getActivity(
             context, 0, openAppIntent,
@@ -56,7 +58,6 @@ class BemLembradoWidgetProvider : AppWidgetProvider() {
         )
         views.setOnClickPendingIntent(R.id.widget_root, openPending)
 
-        // Botão Falar abre o microfone diretamente
         val micIntent = Intent(context, MainActivity::class.java).apply {
             putExtra("target_url", "https://bem-lembrado.onrender.com/?action=record")
         }
@@ -66,7 +67,6 @@ class BemLembradoWidgetProvider : AppWidgetProvider() {
         )
         views.setOnClickPendingIntent(R.id.btn_widget_mic, micPending)
 
-        // Botão Atualizar recarrega imediatamente do servidor
         val refreshIntent = Intent(context, BemLembradoWidgetProvider::class.java).apply {
             action = ACTION_REFRESH
         }
@@ -85,6 +85,22 @@ class BemLembradoWidgetProvider : AppWidgetProvider() {
         showLoading: Boolean,
         onDone: () -> Unit
     ) {
+        val prefs = context.getSharedPreferences("BemLembradoPrefs", Context.MODE_PRIVATE)
+        val userId = prefs.getString("usuario_id", "") ?: ""
+        val depId = prefs.getString("dependente_id", "") ?: ""
+
+        if (userId.isEmpty()) {
+            val views = buildBaseRemoteViews(context)
+            views.setTextViewText(R.id.widget_badge, "Conectar")
+            views.setTextViewText(R.id.widget_next_title, "Bem Lembrado")
+            views.setTextViewText(R.id.widget_next_time, "Abra o app para conectar sua conta")
+            for (id in appWidgetIds) {
+                appWidgetManager.updateAppWidget(id, views)
+            }
+            onDone()
+            return
+        }
+
         val initialViews = buildBaseRemoteViews(context)
         if (showLoading) {
             initialViews.setTextViewText(R.id.widget_next_time, "Atualizando...")
@@ -92,10 +108,6 @@ class BemLembradoWidgetProvider : AppWidgetProvider() {
         for (id in appWidgetIds) {
             appWidgetManager.updateAppWidget(id, initialViews)
         }
-
-        val prefs = context.getSharedPreferences("BemLembradoPrefs", Context.MODE_PRIVATE)
-        val userId = prefs.getString("usuario_id", "idoso") ?: "idoso"
-        val depId = prefs.getString("dependente_id", "") ?: ""
 
         executor.execute {
             try {
@@ -116,6 +128,7 @@ class BemLembradoWidgetProvider : AppWidgetProvider() {
                     val json = JSONObject(body)
                     val pendingCount = json.optInt("pending_count", 0)
                     val nextItem = json.optJSONObject("next_item")
+                    val nowStamp = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
 
                     val titleText: String
                     val timeText: String
@@ -125,13 +138,13 @@ class BemLembradoWidgetProvider : AppWidgetProvider() {
                         timeText = if (iso.length >= 16 && iso != "null") {
                             val datePart = iso.substring(8, 10) + "/" + iso.substring(5, 7)
                             val hourPart = iso.substring(11, 16)
-                            "$datePart às $hourPart"
+                            "$datePart às $hourPart · $nowStamp"
                         } else {
-                            "Para hoje"
+                            "Para hoje · $nowStamp"
                         }
                     } else {
                         titleText = "Tudo em dia!"
-                        timeText = "Nenhum lembrete pendente"
+                        timeText = "Sem pendências · $nowStamp"
                     }
 
                     mainHandler.post {

@@ -409,6 +409,10 @@ function initApp() {
     if (window.soundManager) {
       window.soundManager.voiceFeedbackEnabled = appSettings.voiceFeedbackEnabled;
     }
+
+    if (typeof renderUserAvatars === "function") {
+      renderUserAvatars();
+    }
   }
   applySettings();
 
@@ -482,10 +486,17 @@ function initApp() {
     });
   }
 
+  function getEffectiveDependentId() {
+    if (activeProfile.role !== "cuidador") return "";
+    if (activeProfile.dependenteId) return activeProfile.dependenteId;
+    if (activeProfile.id && activeProfile.id.startsWith("usr_")) return "";
+    return activeProfile.dependenteName ? "idoso" : "";
+  }
+
   function syncNativeAndroidWidget() {
     try {
       if (window.AndroidBridge && window.AndroidBridge.syncProfile) {
-        const depId = activeProfile.role === "cuidador" ? (activeProfile.dependenteId || "idoso") : "";
+        const depId = getEffectiveDependentId();
         window.AndroidBridge.syncProfile(activeProfile.id || "idoso", depId);
       }
     } catch (e) {}
@@ -1752,6 +1763,9 @@ function initApp() {
 
       if (window.soundManager) window.soundManager.playSuccessChime();
       if (checkModal) checkModal.style.display = "none";
+      if (typeof showAvatarCelebration === "function") {
+        showAvatarCelebration("Muito bem! Dose registrada.");
+      }
       loadItems();
     });
   }
@@ -1884,8 +1898,10 @@ function initApp() {
     try {
       let url = `/api/items?usuario_id=${encodeURIComponent(activeProfile.id)}`;
       if (activeProfile.role === "cuidador") {
-        const depId = activeProfile.dependenteId || (activeProfile.dependenteName ? "idoso" : "");
-        url = `/api/items?usuario_id=${encodeURIComponent(activeProfile.id)}&dependente_id=${encodeURIComponent(depId || "idoso")}`;
+        const depId = getEffectiveDependentId();
+        if (depId) {
+          url = `/api/items?usuario_id=${encodeURIComponent(activeProfile.id)}&dependente_id=${encodeURIComponent(depId)}`;
+        }
       }
       const resp = await fetch(url);
       allLoadedItems = await resp.json();
@@ -2418,6 +2434,157 @@ function initApp() {
     });
   }
 
+  // ==========================================================
+  // 10. Mascote Elefante e Avatares Minimalistas
+  // ==========================================================
+  function getActiveAvatarConfig() {
+    if (activeProfile && activeProfile.avatarConfig) {
+      return activeProfile.avatarConfig;
+    }
+    return window.BemLembradoAvatars ? window.BemLembradoAvatars.getDefaultConfig() : { type: "elephant", bgColor: "#0284c7" };
+  }
+
+  function renderUserAvatars() {
+    if (!window.BemLembradoAvatars) return;
+    const cfg = getActiveAvatarConfig();
+    const headerAvatarBtn = document.getElementById("header-avatar-btn");
+    const settingsAvatarPreview = document.getElementById("settings-avatar-preview");
+    if (headerAvatarBtn) {
+      headerAvatarBtn.innerHTML = window.BemLembradoAvatars.renderSvg(cfg, "neutral", 36);
+    }
+    if (settingsAvatarPreview) {
+      settingsAvatarPreview.innerHTML = window.BemLembradoAvatars.renderSvg(cfg, "neutral", 44);
+    }
+  }
+
+  let celebrationTimer = null;
+  function showAvatarCelebration(subText = "Atividade concluída no horário!") {
+    if (!window.BemLembradoAvatars) return;
+    const toast = document.getElementById("avatar-celebration-toast");
+    const wrap = document.getElementById("celebration-avatar-wrap");
+    const sub = document.getElementById("celebration-sub");
+    if (!toast || !wrap) return;
+    wrap.innerHTML = window.BemLembradoAvatars.renderSvg(getActiveAvatarConfig(), "happy", 46);
+    if (sub) sub.textContent = subText;
+    toast.style.display = "flex";
+    if (celebrationTimer) clearTimeout(celebrationTimer);
+    celebrationTimer = setTimeout(() => {
+      toast.style.display = "none";
+    }, 3200);
+  }
+
+  // Modal de Personalização de Avatar
+  const avatarModal = document.getElementById("avatar-modal");
+  const btnCloseAvatarModal = document.getElementById("btn-close-avatar-modal");
+  const headerAvatarBtn = document.getElementById("header-avatar-btn");
+  const btnOpenAvatarModal = document.getElementById("btn-open-avatar-modal");
+  const btnSaveAvatar = document.getElementById("btn-save-avatar");
+  let draftAvatarConfig = getActiveAvatarConfig();
+
+  function refreshAvatarCustomizerUI() {
+    if (!window.BemLembradoAvatars) return;
+    const livePreview = document.getElementById("avatar-live-preview");
+    const streakBadge = document.getElementById("avatar-streak-badge");
+    const personFields = document.getElementById("avatar-person-fields");
+    const mustacheBtn = document.getElementById("acc-mustache-btn");
+
+    if (livePreview) {
+      livePreview.innerHTML = window.BemLembradoAvatars.renderSvg(draftAvatarConfig, "happy", 92);
+    }
+    if (streakBadge) {
+      const doneCount = allLoadedItems.filter(i => i.status === "concluido" || i.confirmado_tomado).length;
+      streakBadge.textContent = doneCount === 1 ? "1 lembrete concluido" : `${doneCount} lembretes concluidos`;
+    }
+    if (personFields) {
+      personFields.style.display = draftAvatarConfig.type === "person" ? "block" : "none";
+    }
+    if (mustacheBtn) {
+      mustacheBtn.style.display = draftAvatarConfig.type === "person" ? "inline-block" : "none";
+    }
+
+    document.querySelectorAll("#avatar-type-pills .avatar-pill-btn").forEach(b => {
+      b.classList.toggle("active", b.getAttribute("data-type") === draftAvatarConfig.type);
+    });
+    document.querySelectorAll("#avatar-bg-swatches .swatch-dot").forEach(b => {
+      b.classList.toggle("active", b.getAttribute("data-bg") === draftAvatarConfig.bgColor);
+    });
+    document.querySelectorAll("#avatar-skin-swatches .swatch-dot").forEach(b => {
+      b.classList.toggle("active", b.getAttribute("data-skin") === draftAvatarConfig.skin);
+    });
+    document.querySelectorAll("#avatar-hair-pills .avatar-pill-btn").forEach(b => {
+      b.classList.toggle("active", b.getAttribute("data-hair") === draftAvatarConfig.hair);
+    });
+    document.querySelectorAll("#avatar-haircolor-swatches .swatch-dot").forEach(b => {
+      b.classList.toggle("active", b.getAttribute("data-haircolor") === draftAvatarConfig.hairColor);
+    });
+    document.querySelectorAll("#avatar-acc-pills .avatar-pill-btn").forEach(b => {
+      b.classList.toggle("active", b.getAttribute("data-acc") === draftAvatarConfig.accessory);
+    });
+  }
+
+  function openAvatarCustomizer() {
+    draftAvatarConfig = { ...getActiveAvatarConfig() };
+    refreshAvatarCustomizerUI();
+    if (avatarModal) avatarModal.style.display = "flex";
+  }
+
+  if (headerAvatarBtn) headerAvatarBtn.addEventListener("click", openAvatarCustomizer);
+  if (btnOpenAvatarModal) btnOpenAvatarModal.addEventListener("click", openAvatarCustomizer);
+  if (btnCloseAvatarModal && avatarModal) {
+    btnCloseAvatarModal.addEventListener("click", () => { avatarModal.style.display = "none"; });
+  }
+
+  document.querySelectorAll("#avatar-type-pills .avatar-pill-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      draftAvatarConfig.type = btn.getAttribute("data-type");
+      if (draftAvatarConfig.type === "elephant" && draftAvatarConfig.accessory === "mustache") {
+        draftAvatarConfig.accessory = "none";
+      }
+      refreshAvatarCustomizerUI();
+    });
+  });
+  document.querySelectorAll("#avatar-bg-swatches .swatch-dot").forEach(btn => {
+    btn.addEventListener("click", () => {
+      draftAvatarConfig.bgColor = btn.getAttribute("data-bg");
+      refreshAvatarCustomizerUI();
+    });
+  });
+  document.querySelectorAll("#avatar-skin-swatches .swatch-dot").forEach(btn => {
+    btn.addEventListener("click", () => {
+      draftAvatarConfig.skin = btn.getAttribute("data-skin");
+      refreshAvatarCustomizerUI();
+    });
+  });
+  document.querySelectorAll("#avatar-hair-pills .avatar-pill-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      draftAvatarConfig.hair = btn.getAttribute("data-hair");
+      refreshAvatarCustomizerUI();
+    });
+  });
+  document.querySelectorAll("#avatar-haircolor-swatches .swatch-dot").forEach(btn => {
+    btn.addEventListener("click", () => {
+      draftAvatarConfig.hairColor = btn.getAttribute("data-haircolor");
+      refreshAvatarCustomizerUI();
+    });
+  });
+  document.querySelectorAll("#avatar-acc-pills .avatar-pill-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      draftAvatarConfig.accessory = btn.getAttribute("data-acc");
+      refreshAvatarCustomizerUI();
+    });
+  });
+
+  if (btnSaveAvatar) {
+    btnSaveAvatar.addEventListener("click", () => {
+      activeProfile.avatarConfig = { ...draftAvatarConfig };
+      saveStoredProfiles(profilesList);
+      renderUserAvatars();
+      if (avatarModal) avatarModal.style.display = "none";
+      showAvatarCelebration("Avatar atualizado com sucesso!");
+    });
+  }
+
+  renderUserAvatars();
   checkAIStatus();
   loadItems();
 }
