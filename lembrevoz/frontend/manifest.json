@@ -1,38 +1,70 @@
 {
+  "id": "/",
   "name": "Bem Lembrado - Organização por Voz",
   "short_name": "Bem Lembrado",
+  "description": "Assistente acessível por voz para lembretes de medicamentos, rotina e cuidado compartilhado.",
+  "lang": "pt-BR",
+  "dir": "ltr",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#0066ff",
   "orientation": "portrait",
+  "background_color": "#ffffff",
+  "theme_color": "#0284c7",
+  "categories": ["health", "medical", "productivity"],
   "icons": [
     {
       "src": "/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
     },
     {
       "src": "/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ],
   "shortcuts": [
     {
-      "name": "🎙️ Falar Lembrete",
+      "name": "Falar Lembrete",
       "short_name": "Gravar",
       "description": "Abrir gravação por voz imediatamente",
       "url": "/?action=record",
       "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
     },
     {
-      "name": "💊 Meus Remédios",
+      "name": "Meus Remédios",
       "short_name": "Remédios",
       "description": "Ver medicações e horários de hoje",
       "url": "/?filter=medicacao",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Widget Rápido",
+      "short_name": "Widget",
+      "description": "Painel rápido do próximo lembrete",
+      "url": "/widget.html",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Modo Smartwatch",
+      "short_name": "Relógio",
+      "description": "Visão compacta para smartwatch",
+      "url": "/watch.html",
       "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
     }
   ]

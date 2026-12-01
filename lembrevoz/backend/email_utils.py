@@ -17,6 +17,27 @@ from email.mime.text import MIMEText
 logger = logging.getLogger("bem_lembrado_email")
 logger.setLevel(logging.INFO)
 
+def _ensure_env_loaded():
+    for env_path in [
+        os.path.join(os.path.dirname(__file__), ".env"),
+        os.path.join(os.path.dirname(__file__), "..", ".env"),
+    ]:
+        if os.path.isfile(env_path):
+            try:
+                with open(env_path, "r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if line and not line.startswith("#") and "=" in line:
+                            k, v = line.split("=", 1)
+                            k = k.strip()
+                            v = v.strip().strip('"').strip("'")
+                            if k and not os.environ.get(k):
+                                os.environ[k] = v
+            except Exception:
+                pass
+
+_ensure_env_loaded()
+
 def send_welcome_email(to_email: str, name: str) -> bool:
     """
     Envia um e-mail de boas-vindas com o template visual do Bem Lembrado.
@@ -55,7 +76,8 @@ def send_welcome_email(to_email: str, name: str) -> bool:
                 }).encode("utf-8"),
                 headers={
                     "Authorization": f"Bearer {resend_api_key}",
-                    "Content-Type": "application/json"
+                    "Content-Type": "application/json",
+                    "User-Agent": "BemLembrado/1.0"
                 },
                 method="POST"
             )

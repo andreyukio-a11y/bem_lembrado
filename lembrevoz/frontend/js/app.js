@@ -705,6 +705,9 @@ function initApp() {
       icon: icon,
       fontSize: fontSize,
       dependenteName: userObj.dependente_name || "",
+      dependenteId: userObj.dependente_id || "",
+      careCode: userObj.care_code || "",
+      linkedCareCode: userObj.linked_care_code || "",
       cuidadorPhone: userObj.phone || ""
     };
 
@@ -971,10 +974,11 @@ function initApp() {
 
   if (btnEscalateZap && escalationModal) {
     btnEscalateZap.addEventListener("click", () => {
-      const phone = appSettings.cuidadorPhone ? appSettings.cuidadorPhone.replace(/\D/g, '') : '';
+      const phone = (activeProfile.cuidadorPhone || appSettings.cuidadorPhone || "").replace(/\D/g, '');
       const med = activeEscalationItem ? activeEscalationItem.titulo : 'a medicação';
-      const text = encodeURIComponent(`Atenção: O lembrete de "${med}" não foi confirmado por Dona Maria. Por favor, verifique com ela.`);
-      const zapUrl = phone ? `https://wa.me/55${phone}?text=${text}` : `https://wa.me/?text=${text}`;
+      const patient = activeProfile.name || 'a pessoa cuidada';
+      const text = encodeURIComponent(`Atenção: O lembrete de "${med}" não foi confirmado por ${patient}. Por favor, verifique.`);
+      const zapUrl = phone ? `https://wa.me/${phone.startsWith("55") && phone.length >= 12 ? phone : "55" + phone}?text=${text}` : `https://wa.me/?text=${text}`;
       window.open(zapUrl, "_blank");
       escalationModal.style.display = "none";
     });
@@ -1017,7 +1021,26 @@ function initApp() {
 
   // Abertura e Fechamento do Modal de Configurações
   if (btnOpenSettings && settingsModal) {
-    btnOpenSettings.addEventListener("click", () => {
+    btnOpenSettings.addEventListener("click", async () => {
+      // Sincroniza dados reais da conta no servidor (care_code, vínculo, telefone) se for usuário autenticado
+      if (activeProfile.id && activeProfile.id.startsWith("usr_")) {
+        try {
+          const r = await fetch(`/api/user/${encodeURIComponent(activeProfile.id)}`);
+          if (r.ok) {
+            const d = await r.json();
+            if (d.success && d.user) {
+              if (d.user.care_code) activeProfile.careCode = d.user.care_code;
+              if (d.user.linked_care_code) activeProfile.linkedCareCode = d.user.linked_care_code;
+              if (d.user.dependente_name) activeProfile.dependenteName = d.user.dependente_name;
+              if (d.user.dependente_id) activeProfile.dependenteId = d.user.dependente_id;
+              if (d.user.phone) activeProfile.cuidadorPhone = d.user.phone;
+              saveStoredProfiles(profilesList);
+              applySettings();
+            }
+          }
+        } catch (e) {}
+      }
+
       // Ajusta as seções visíveis conforme o perfil
       const isCaregiver = activeProfile.role === "cuidador";
       const grpCaregiver = document.getElementById("grp-settings-caregiver");
@@ -1047,13 +1070,20 @@ function initApp() {
 
   const btnSaveCaregiverLink = document.getElementById("btn-save-caregiver-link");
   if (btnSaveCaregiverLink) {
-    btnSaveCaregiverLink.addEventListener("click", () => {
+    btnSaveCaregiverLink.addEventListener("click", async () => {
       const phone = inputCuidadorPhone ? inputCuidadorPhone.value.trim() : "";
       if (phone) {
         activeProfile.cuidadorPhone = phone;
         appSettings.cuidadorPhone = phone;
         localStorage.setItem("bemlembrado_cuidador_phone", phone);
         saveStoredProfiles(profilesList);
+        try {
+          await fetch("/api/user/update-phone", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ user_id: activeProfile.id, phone: phone })
+          });
+        } catch (e) {}
         alert("Número de WhatsApp salvo com sucesso!");
       }
     });
@@ -1281,7 +1311,9 @@ function initApp() {
       window.soundManager.playPleasantChime();
       window.soundManager.notify(
         `Lembrete: ${item.titulo}`,
-        "Está na hora da sua atividade agendada."
+        "Está na hora da sua atividade agendada.",
+        `bemlembrado-item-${item.id}`,
+        item.id
       );
       if (window.soundManager.voiceFeedbackEnabled) {
         setTimeout(() => {
@@ -1350,7 +1382,7 @@ function initApp() {
     firedNotifications.add(fireKey);
     if (window.soundManager) {
       window.soundManager.playPleasantChime();
-      window.soundManager.notify("Hora do Lembrete", `Você precisa confirmar: ${item.titulo}`);
+      window.soundManager.notify("Hora do Lembrete", `Você precisa confirmar: ${item.titulo}`, `bemlembrado-item-${item.id}`, item.id);
       setTimeout(() => {
         if (window.soundManager && window.soundManager.voiceFeedbackEnabled) {
           const msg = item.categoria === "medicacao"
@@ -1602,8 +1634,37 @@ function initApp() {
     });
   }
 
+  let checkModalTimer = null;
+  let currentCheckMedName = "";
+
+  async function triggerCaregiverWhatsAppAlert(action, medName) {
+    const phone = activeProfile.cuidadorPhone 
+      || appSettings.cuidadorPhone 
+      || localStorage.getItem("bemlembrado_cuidador_phone") 
+      || (profilesList.find(p => p.role === "cuidador" && p.cuidadorPhone) || {}).cuidadorPhone 
+      || "";
+
+    try {
+      await fetch("/api/notify/whatsapp-alert", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          patient_id: activeProfile.id || "",
+          cuidador_phone: phone,
+          patient_name: activeProfile.name || "Pessoa Cuidada",
+          med_name: medName || currentCheckMedName || "medicamento",
+          action: action
+        })
+      });
+      console.log(`[WhatsApp Alert] Alerta '${action}' disparado.`);
+    } catch (err) {
+      console.error("[WhatsApp Alert] Erro ao disparar alerta:", err);
+    }
+  }
+
   if (btnConfirmYes) {
     btnConfirmYes.addEventListener("click", async () => {
+      if (checkModalTimer) clearTimeout(checkModalTimer);
       if (window.soundManager) window.soundManager.stopContinuousAlarm();
       // Para o alarme agendado para este item
       if (activeCheckItemId) stopAlarm(activeCheckItemId);
@@ -1626,9 +1687,11 @@ function initApp() {
 
   if (btnConfirmNo) {
     btnConfirmNo.addEventListener("click", () => {
+      if (checkModalTimer) clearTimeout(checkModalTimer);
       if (window.soundManager) window.soundManager.stopContinuousAlarm();
       if (checkModal) checkModal.style.display = "none";
-      // Não para o alarme agendado - ele voltará a tocar em 2 minutos
+      // Dispara o alerta automático para o WhatsApp do cuidador via Evolution API
+      triggerCaregiverWhatsAppAlert("adiado", currentCheckMedName);
     });
   }
 
@@ -2184,13 +2247,23 @@ function initApp() {
 
   function openCheckCycleModal(id, medName) {
     activeCheckItemId = id;
-    if (modalMedName) modalMedName.textContent = medName;
+    currentCheckMedName = medName || "seu medicamento";
+    if (modalMedName) modalMedName.textContent = currentCheckMedName;
     if (checkModal) checkModal.style.display = "flex";
 
     if (window.soundManager) {
-      window.soundManager.startContinuousAlarm(medName || "seu medicamento", 2200);
-      window.soundManager.notify("Hora do Medicamento", `Você tomou: ${medName}?`);
+      window.soundManager.startContinuousAlarm(currentCheckMedName, 2200);
+      window.soundManager.notify("Hora do Medicamento", `Você tomou: ${currentCheckMedName}?`, `bemlembrado-item-${id}`, id);
     }
+
+    // Se o modal ficar 60 segundos sem nenhuma confirmação, dispara alerta automático no WhatsApp
+    if (checkModalTimer) clearTimeout(checkModalTimer);
+    checkModalTimer = setTimeout(() => {
+      if (checkModal && checkModal.style.display !== "none") {
+        console.warn("[CheckCycle] 60 segundos sem resposta. Disparando WhatsApp para cuidador...");
+        triggerCaregiverWhatsAppAlert("sem_resposta", currentCheckMedName);
+      }
+    }, 60000); // 60 segundos
   }
 
   // Tratamento de atalhos rápidos PWA / URL params (?action=record, ?filter=medicacao)
@@ -2229,6 +2302,47 @@ function initApp() {
         console.log("[LembreVoz AI]", data.gemini_configured ? `Gemini Conectado (${data.key_prefix})` : "Modo Regras Local Ativo");
       }
     } catch (e) {}
+  }
+
+  // Suporte à instalação nativa do App (PWA) e sincronização de ações via Smartwatch / Notificação
+  let deferredInstallPrompt = null;
+  const btnInstallPwaApp = document.getElementById("btn-install-pwa-app");
+  const pwaInstallDesc = document.getElementById("pwa-install-desc");
+
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    if (btnInstallPwaApp) btnInstallPwaApp.textContent = "Instalar Agora";
+  });
+
+  if (btnInstallPwaApp) {
+    btnInstallPwaApp.addEventListener("click", async () => {
+      if (deferredInstallPrompt) {
+        deferredInstallPrompt.prompt();
+        const { outcome } = await deferredInstallPrompt.userChoice;
+        if (outcome === "accepted" && pwaInstallDesc) {
+          pwaInstallDesc.textContent = "Aplicativo instalado com sucesso na tela inicial!";
+        }
+        deferredInstallPrompt = null;
+      } else if (window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone) {
+        alert("O Bem Lembrado já está aberto como aplicativo instalado!");
+      } else {
+        const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+        alert(
+          isIOS
+            ? "No iPhone/iPad: toque no botão Compartilhar (quadrado com seta) no Safari e escolha 'Adicionar à Tela de Início'."
+            : "No Android/Chrome: toque nos 3 pontinhos do navegador no canto superior direito e escolha 'Instalar aplicativo' ou 'Adicionar à tela inicial'."
+        );
+      }
+    });
+  }
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.addEventListener("message", (event) => {
+      if (event.data && event.data.type === "REFRESH_ITEMS") {
+        loadItems();
+      }
+    });
   }
 
   checkAIStatus();

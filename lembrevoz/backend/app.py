@@ -4,13 +4,17 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from typing import Optional
 import os
+import json
+import re
+import urllib.request
 import uvicorn
 
 from database import (
     init_db, list_items, add_item, update_item_status, delete_item,
     reschedule_item, toggle_pin, batch_delete, get_adherence_report,
     update_item_notification, register_user, authenticate_user,
-    link_care_code, change_user_password
+    link_care_code, change_user_password, update_user_phone,
+    get_caregiver_phone_for_patient, get_user_by_id
 )
 from ai_service import classify_and_extract, get_gemini_api_key
 from email_utils import send_welcome_email
@@ -111,9 +115,103 @@ def api_change_password(req: ChangePasswordRequest):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
+@app.get("/api/user/{user_id}")
+def api_get_user(user_id: str):
+    user = get_user_by_id(user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="Usuário não encontrado.")
+    return {"success": True, "user": user}
+
+class UpdatePhoneRequest(BaseModel):
+    user_id: str
+    phone: str
+
+@app.post("/api/user/update-phone")
+def api_update_phone(req: UpdatePhoneRequest):
+    updated = update_user_phone(req.user_id, req.phone)
+    return {"success": True, "updated": updated}
+
+class WhatsAppAlertRequest(BaseModel):
+    patient_id: Optional[str] = ""
+    cuidador_phone: Optional[str] = ""
+    patient_name: Optional[str] = "Pessoa Cuidada"
+    med_name: Optional[str] = "medicamento"
+    action: Optional[str] = "adiado"
+
+@app.post("/api/notify/whatsapp-alert")
+def send_whatsapp_alert(req: WhatsAppAlertRequest, background_tasks: BackgroundTasks):
+    db_phone = get_caregiver_phone_for_patient(req.patient_id) if req.patient_id else ""
+    raw_phone = re.sub(r'\D', '', db_phone or req.cuidador_phone or "")
+    if not raw_phone:
+        return {"success": False, "message": "Nenhum telefone de cuidador vinculado ou configurado."}
+    
+    if not raw_phone.startswith("55"):
+        raw_phone = "55" + raw_phone
+        
+    patient = req.patient_name or "sua pessoa cuidada"
+    med = req.med_name or "o medicamento agendado"
+    
+    if req.action == "sem_resposta":
+        msg = f"🚨 *Alerta de Segurança - Bem Lembrado*\n\nOlá! O alarme do medicamento *{med}* de *{patient}* tocou no horário e não houve confirmação no aplicativo após 1 minuto.\n\nPor favor, entre em contato ou verifique se está tudo bem com ela. 💙"
+    else:
+        msg = f"⚠️ *Aviso de Medicação - Bem Lembrado*\n\nOlá! A pessoa cuidada *{patient}* acabou de clicar em *'Ainda não tomei / Lembrar depois'* para o medicamento *{med}*.\n\nFique atento para acompanhar a próxima dose! 💙"
+
+    def _do_send():
+        try:
+            evo_url = os.getenv("EVOLUTION_API_URL", "https://evolution-api-o3ku.onrender.com/message/sendText/bemlembrado")
+            evo_key = os.getenv("EVOLUTION_API_KEY", "bemlembrado_segredo_2026")
+            
+            body_bytes = json.dumps({
+                "number": raw_phone,
+                "text": msg
+            }, ensure_ascii=False).encode("utf-8")
+            
+            http_req = urllib.request.Request(
+                evo_url,
+                data=body_bytes,
+                headers={
+                    "apikey": evo_key,
+                    "Content-Type": "application/json; charset=utf-8",
+                    "User-Agent": "BemLembrado/1.0"
+                },
+                method="POST"
+            )
+            with urllib.request.urlopen(http_req, timeout=30) as r:
+                print(f"✅ WhatsApp enviado para {raw_phone}: status {r.status}")
+        except Exception as e:
+            print(f"⚠️ Erro ao enviar WhatsApp via Evolution API: {e}")
+
+    background_tasks.add_task(_do_send)
+    return {"success": True, "message": "Alerta enviado para o cuidador via WhatsApp"}
+
 @app.get("/api/items")
 def get_items(usuario_id: Optional[str] = None, dependente_id: Optional[str] = None):
     return list_items(usuario_id=usuario_id, dependente_id=dependente_id)
+
+@app.get("/api/widget/summary")
+def widget_summary(usuario_id: Optional[str] = None, dependente_id: Optional[str] = None):
+    """Resumo compacto para Widget de tela inicial e Smartwatch."""
+    items = list_items(usuario_id=usuario_id, dependente_id=dependente_id)
+    pending = [i for i in items if i.get("status") != "concluido"]
+    meds_total = [i for i in items if i.get("categoria") == "medicacao"]
+    meds_taken = [i for i in meds_total if i.get("confirmado_tomado") == 1 or i.get("status") == "concluido"]
+
+    # Ordena pendentes pelo horário alvo mais próximo
+    def _sort_key(item):
+        dt = item.get("data_hora_alvo")
+        return (0, dt) if dt else (1, "9999-12-31T23:59:59")
+
+    pending_sorted = sorted(pending, key=_sort_key)
+    next_item = pending_sorted[0] if pending_sorted else None
+    adherence = round((len(meds_taken) / len(meds_total)) * 100) if meds_total else 100
+
+    return {
+        "next_item": next_item,
+        "pending_count": len(pending),
+        "med_pending_count": len([i for i in pending if i.get("categoria") == "medicacao"]),
+        "done_count": len([i for i in items if i.get("status") == "concluido"]),
+        "adherence_pct": adherence
+    }
 
 @app.post("/api/process-voice")
 def process_voice(req: VoiceRequest):

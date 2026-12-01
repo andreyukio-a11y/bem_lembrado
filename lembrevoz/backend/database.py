@@ -394,6 +394,38 @@ def register_user(name: str, email: str, password: str, role: str = "simplificad
         "care_code": care_code
     }
 
+def _format_user_dict(row) -> dict:
+    linked_code = row["linked_care_code"] if "linked_care_code" in row.keys() else ""
+    dependente_name = row["dependente_name"] or ""
+    dependente_id = ""
+    if linked_code:
+        sanitized = re.sub(r'[^A-Z0-9]', '', linked_code.upper())
+        conn2 = get_connection()
+        cur2 = conn2.cursor()
+        cur2.execute("""
+            SELECT id, name FROM users
+            WHERE REPLACE(REPLACE(UPPER(care_code), '-', ''), ' ', '') = ?
+        """, (sanitized,))
+        dep_row = cur2.fetchone()
+        conn2.close()
+        if dep_row:
+            dependente_id = dep_row["id"]
+            dependente_name = dep_row["name"]
+
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "email": row["email"],
+        "role": row["role"],
+        "purpose": row["purpose"],
+        "phone": row["phone"] or "",
+        "dependente_name": dependente_name,
+        "dependente_id": dependente_id,
+        "font_size": row["font_size"] or ("grande" if row["role"] == "simplificado" else "normal"),
+        "care_code": row["care_code"] if "care_code" in row.keys() else "",
+        "linked_care_code": linked_code
+    }
+
 def authenticate_user(email: str, password: str) -> dict:
     email_clean = (email or "").strip().lower()
     conn = get_connection()
@@ -405,18 +437,52 @@ def authenticate_user(email: str, password: str) -> dict:
     if not row or not _verify_password(password or "", row["password_hash"]):
         return None
 
-    return {
-        "id": row["id"],
-        "name": row["name"],
-        "email": row["email"],
-        "role": row["role"],
-        "purpose": row["purpose"],
-        "phone": row["phone"] or "",
-        "dependente_name": row["dependente_name"] or "",
-        "font_size": row["font_size"] or ("grande" if row["role"] == "simplificado" else "normal"),
-        "care_code": row["care_code"] if "care_code" in row.keys() else "",
-        "linked_care_code": row["linked_care_code"] if "linked_care_code" in row.keys() else ""
-    }
+    return _format_user_dict(row)
+
+def get_user_by_id(user_id: str) -> dict:
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM users WHERE id = ?", (user_id,))
+    row = cursor.fetchone()
+    conn.close()
+    if not row:
+        return None
+    return _format_user_dict(row)
+
+def update_user_phone(user_id: str, phone: str) -> bool:
+    """Atualiza o número de WhatsApp de um usuário no banco."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("UPDATE users SET phone = ? WHERE id = ?", ((phone or "").strip(), user_id))
+    conn.commit()
+    updated = cursor.rowcount > 0
+    conn.close()
+    return updated
+
+def get_caregiver_phone_for_patient(patient_id: str) -> str:
+    """Retorna o telefone do cuidador vinculado à pessoa cuidada pelo ID do paciente."""
+    if not patient_id:
+        return ""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT care_code FROM users WHERE id = ?", (patient_id,))
+    pat = cursor.fetchone()
+    if pat and pat["care_code"]:
+        sanitized = re.sub(r'[^A-Z0-9]', '', pat["care_code"].upper())
+        cursor.execute("""
+            SELECT phone FROM users
+            WHERE role = 'cuidador'
+              AND REPLACE(REPLACE(UPPER(linked_care_code), '-', ''), ' ', '') = ?
+              AND phone IS NOT NULL AND phone != ''
+            LIMIT 1
+        """, (sanitized,))
+        care = cursor.fetchone()
+        if care and care["phone"]:
+            conn.close()
+            return care["phone"]
+
+    conn.close()
+    return ""
 
 def link_care_code(cuidador_id: str, care_code: str) -> dict:
     """Vincula um cuidador a uma pessoa idosa/dependente através do código curto (ex: BL-4891 ou BL4891)."""

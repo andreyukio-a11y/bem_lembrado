@@ -183,7 +183,7 @@ class SoundNotificationManager {
     }
   }
 
-  async notify(title, body, tag = "bemlembrado-alerta") {
+  async notify(title, body, tag = "bemlembrado-alerta", itemId = null) {
     if (!("Notification" in window)) return;
 
     if (Notification.permission === "default") {
@@ -200,8 +200,16 @@ class SoundNotificationManager {
         vibrate: [300, 150, 300, 150, 300],
         tag: tag,
         renotify: true,
-        requireInteraction: true
+        requireInteraction: true,
+        data: { itemId: itemId }
       };
+
+      if (itemId) {
+        options.actions = [
+          { action: "confirm_taken", title: "Já Tomei" },
+          { action: "snooze", title: "Ver no App" }
+        ];
+      }
 
       // 1. Tenta exibir via Service Worker (obrigatório para Android Chrome e mobile)
       try {

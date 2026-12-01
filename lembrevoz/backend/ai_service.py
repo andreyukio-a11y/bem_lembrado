@@ -123,9 +123,9 @@ def _call_gemini_api(transcription: str, current_time: datetime, api_key: str = 
 
     active_key = api_key or get_gemini_api_key() or GEMINI_API_KEY
     models_to_try = [
-        "gemini-3.5-flash",
+        "gemini-2.5-flash",
+        "gemini-2.0-flash",
         "gemini-3-flash-preview",
-        "gemini-3.8-flash",
         "gemini-flash-latest"
     ]
     
@@ -189,7 +189,7 @@ Responda APENAS com um objeto JSON válido:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={active_key}"
         req = urllib.request.Request(url, data=req_data, headers={"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=10) as response:
+            with urllib.request.urlopen(req, timeout=6) as response:
                 if response.status == 200:
                     res_body = response.read().decode('utf-8')
                     data = json.loads(res_body)
@@ -208,6 +208,17 @@ Responda APENAS com um objeto JSON válido:
 
     raise RuntimeError(f"Erro Gemini API: {last_error}")
 
+def _is_only_temporal_fragment(chunk: str) -> bool:
+    """Retorna True se o trecho contiver apenas indicações de data/hora/conectivos, sem nenhuma tarefa ou remédio."""
+    t = norm(chunk)
+    # Remove termos temporais, números, preposições e conectivos comuns
+    t = re.sub(r'\b(?:hoje|amanha|depois\s+de\s+amanha|segunda|terca|quarta|quinta|sexta|sabado|domingo)(?:-feira)?\b', ' ', t)
+    t = re.sub(r'\b(?:uma|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|meia)\b', ' ', t)
+    t = re.sub(r'\b\d{1,2}(?:[:h]\d{2})?\b', ' ', t)
+    t = re.sub(r'\b(?:as|a|aos|ao|de|do|da|dos|das|na|no|nas|nos|em|para|pra|pela|pelo|neste|nesta|proximo|proxima|e|ai|horas?|hrs?|h|manha|tarde|noite|madrugada|meio|dia|minutos?)\b', ' ', t)
+    t = re.sub(r'[^a-z0-9]', '', t)
+    return len(t) == 0
+
 def split_multiple_intents(text: str) -> list:
     """Divide um fluxo de fala contínuo com múltiplos itens em segmentos independentes com máxima precisão."""
     if not text or not text.strip():
@@ -220,17 +231,16 @@ def split_multiple_intents(text: str) -> list:
     # 1. Quebras por pontuação padrão
     s = re.sub(r'\s*(?:;\s*|\.\s+)\s*', ' ||| ', s)
     
-    # 2. Conectivos explícitos de sequência
+    # 2. Conectivos explícitos de sequência (NÃO quebra em "depois do almoço" / "depois de amanhã")
     s = re.sub(
-        r'\s*(?:,\s*|\s+)(?:e\s+depois|depois|em\s+seguida|al[eé]m\s+disso|e\s+tamb[eé]m|e\s+al[eé]m\s+disso|logo\s+ap[oó]s|e\s+por\s+fim)\s+',
+        r'\s*(?:,\s*|\s+)(?:e\s+depois(?!\s+(?:de|do|da|dos|das)\b)|depois(?!\s+(?:de|do|da|dos|das)\b)|em\s+seguida|al[eé]m\s+disso|e\s+tamb[eé]m|e\s+al[eé]m\s+disso|logo\s+ap[oó]s|e\s+por\s+fim)\s+',
         ' ||| ',
         s,
         flags=re.IGNORECASE
     )
 
     # 3. Quebras por novas orações de ação com conjunção 'e' ou 'aí' ou vírgula
-    # Permite marcadores temporais com preposições opcionais antes do verbo/substantivo (ex: "e aí na sexta-feira eu tenho...", "e no domingo tenho...", "e amanhã preciso...")
-    temporal_prefix = r'(?:(?:(?:na|no|em|neste|nesta|pr[oó]xim[ao])\s+)?(?:hoje|amanh[aã]|depois\s+de\s+amanh[aã]|segunda(?:-feira)?|ter[cç]a(?:-feira)?|quarta(?:-feira)?|quinta(?:-feira)?|sexta(?:-feira)?|s[aá]bado|domingo|[aàá]s?\s*\d{1,2}(?::\d{2})?(?:\s*(?:da\s+manh[aã]|da\s+tarde|da\s+noite))?)\s+)*'
+    temporal_prefix = r'(?:(?:(?:na|no|em|neste|nesta|pr[oó]xim[ao])\s+)?(?:hoje|amanh[aã]|depois\s+de\s+amanh[aã]|segunda(?:-feira)?|ter[cç]a(?:-feira)?|quarta(?:-feira)?|quinta(?:-feira)?|sexta(?:-feira)?|s[aá]bado|domingo|[aàá]s?\s*\d{1,2}(?:[:h]\d{2})?(?:\s*(?:da\s+manh[aã]|da\s+tarde|da\s+noite))?)\s+)*'
 
     actions = r'(?:eu\s+)?(?:tenho\s+(?:que|de|um|uma)?|preciso\s+(?:de)?|vou\s+|quero\s+|lembrar\s+(?:de)?|n[aã]o\s+esquecer\s+(?:de)?|tomar\s+|beber\s+|pingar\s+|aplicar\s+|passar\s+|almo[cç]ar\s*|jantar\s*|fazer\s+|limpar\s+|lavar\s+|comprar\s+|pagar\s+|ligar\s+|buscar\s+|levar\s+|visitar\s+|caminhar\s+|estudar\s+|trabalhar\s+|dar\s+|ir\s+(?:ao?|para|na|no)?|consulta\s+|reuni[aã]o\s+|prova\s+|teste\s+|aula\s+|treino\s+|dentista\s+|m[eé]dico\s+|(?:o\s+|a\s+|um\s+|uma\s+)?(?:rem[eé]dio|medicamento|comprimido|gotas?|dose)\b)'
 
@@ -257,20 +267,20 @@ def split_multiple_intents(text: str) -> list:
         flags=re.IGNORECASE
     )
 
-    # 6. Quebras automáticas quando um novo dia ou indicador temporal começa após um horário anterior (MESMO SEM 'e' ou vírgula)
-    # Exemplo: "...à 1h da tarde sexta-feira tenho prova...", "...às 10h amanhã preciso..."
+    time_ending = r'(\b(?:da\s+tarde|da\s+noite|da\s+manh[aã]|da\s+madrugada|e\s+meia|horas?)|\b\d{1,2}h(?:\d{2})?|\b\d{1,2}:\d{2}|\b[aàá]s?\s+\d{1,2})'
+
+    # 6. Quebras automáticas quando um novo dia/indicador temporal começa após um horário anterior (MESMO SEM 'e' ou vírgula)
     temporal_starter = r'(?:(?:(?:na|no|em|neste|nesta|pr[oó]xim[ao])\s+)?(?:hoje|amanh[aã]|depois\s+de\s+amanh[aã]|segunda(?:-feira)?|ter[cç]a(?:-feira)?|quarta(?:-feira)?|quinta(?:-feira)?|sexta(?:-feira)?|s[aá]bado|domingo))\b'
     s = re.sub(
-        r'(\b(?:da\s+tarde|da\s+noite|da\s+manh[aã]|da\s+madrugada|\d{1,2}h(?:\d{2})?|\d{1,2}:\d{2}|horas?))\s+(?=' + temporal_starter + r')',
+        time_ending + r'\s+(?=' + temporal_starter + r')',
         r'\1 ||| ',
         s,
         flags=re.IGNORECASE
     )
 
     # 7. Quebras automáticas quando uma nova ação/remédio começa após um horário anterior (MESMO SEM conectivo)
-    # Exemplo: "...às 8h remédio de diabetes...", "...às 14h consulta médica..."
     s = re.sub(
-        r'(\b(?:da\s+tarde|da\s+noite|da\s+manh[aã]|da\s+madrugada|\d{1,2}h(?:\d{2})?|\d{1,2}:\d{2}|horas?))\s+(?=' + actions + r')',
+        time_ending + r'\s+(?=' + actions + r')',
         r'\1 ||| ',
         s,
         flags=re.IGNORECASE
@@ -281,10 +291,31 @@ def split_multiple_intents(text: str) -> list:
     for p in raw_parts:
         clean_p = re.sub(r'^(?:,\s*|\s*e\s+a[ií]\s+|\s*a[ií]\s+|\s*e\s+)+', '', p, flags=re.IGNORECASE)
         clean_p = re.sub(r'[\s,]+$', '', clean_p)
-        if len(clean_p) >= 3:
+        if len(clean_p) >= 2:
             cleaned_parts.append(clean_p)
 
-    return cleaned_parts if cleaned_parts else [text.strip()]
+    # Pós-processamento: funde fragmentos puramente temporais (ex: "Amanhã sete da manhã" antes de "tomar remédio", ou "hoje" após "das 14h às 16h")
+    merged = []
+    i = 0
+    while i < len(cleaned_parts):
+        curr = cleaned_parts[i]
+        if _is_only_temporal_fragment(curr):
+            if i + 1 < len(cleaned_parts) and not _is_only_temporal_fragment(cleaned_parts[i + 1]) and len(cleaned_parts[i + 1].split()) >= 1:
+                # Só junta ao próximo se o próximo ainda não tiver data/hora própria ou se for prefixo natural
+                next_norm = norm(cleaned_parts[i + 1])
+                has_own_time = bool(re.search(r'\b(?:hoje|amanha|segunda|terca|quarta|quinta|sexta|sabado|domingo|\d{1,2}[:h]|\bas\s+\d{1,2})\b', next_norm))
+                if not has_own_time:
+                    cleaned_parts[i + 1] = f"{curr} {cleaned_parts[i + 1]}"
+                    i += 1
+                    continue
+            if merged:
+                merged[-1] = f"{merged[-1]} {curr}"
+                i += 1
+                continue
+        merged.append(curr)
+        i += 1
+
+    return merged if merged else [text.strip()]
 
 def _rule_based_multiple_extraction(transcription: str, current_time: datetime) -> dict:
     """Extrai múltiplos itens localmente a partir de uma fala dividida."""
@@ -416,27 +447,49 @@ def _rule_based_single_extraction(transcription: str, current_time: datetime) ->
     # 5. Horário Explícito ou Período do Dia
     hour = None
     minute = 0
-    # Suporta: 'às 7h', 'às 7', '7 horas', '7h', '7 da manhã', etc.
-    hora_match = re.search(r'\b(?:as|a)\s*(\d{1,2})(?:[h:](\d{2})?)?\b', text_norm)
-    if not hora_match:
-        hora_match = re.search(r'\b(\d{1,2})\s*(?:h|horas?|hrs?)\b', text_norm)
-    if not hora_match:
-        hora_match = re.search(r'\b(\d{1,2})\s*(?:da\s+manha|da\s+tarde|da\s+noite|pela\s+manha|pela\s+tarde|pela\s+noite)\b', text_norm)
-
+    # Ordem de prioridade:
+    # a) '7 e meia', 'às 8 e meia', '8 horas e 15'
+    hora_match = re.search(r'\b(?:(?:as|a)\s+)?(\d{1,2})\s*(?:h|horas?|hrs?)?\s*e\s*(meia|\d{1,2})\b', text_norm)
     if hora_match:
         hour = int(hora_match.group(1))
-        minute = int(hora_match.group(2)) if (hora_match.lastindex and hora_match.lastindex >= 2 and hora_match.group(2)) else 0
+        min_raw = hora_match.group(2)
+        minute = 30 if min_raw == "meia" else int(min_raw)
+    else:
+        # b) '14:30', '22h15', 'às 5:11', 'às 14h30'
+        hora_match = re.search(r'\b(?:(?:as|a)\s+)?(\d{1,2})[:h](\d{2})\b', text_norm)
+        if not hora_match:
+            # c) 'às 7', 'às 7h'
+            hora_match = re.search(r'\b(?:as|a)\s*(\d{1,2})(?:\s*(?:h|horas?|hrs?))?\b', text_norm)
+        if not hora_match:
+            # d) '7 horas', '7h'
+            hora_match = re.search(r'\b(\d{1,2})\s*(?:h|horas?|hrs?)\b', text_norm)
+        if not hora_match:
+            # e) '7 da manhã', '3 da tarde'
+            hora_match = re.search(r'\b(\d{1,2})\s*(?:da\s+manha|da\s+tarde|da\s+noite|pela\s+manha|pela\s+tarde|pela\s+noite)\b', text_norm)
 
-        # Aplica período apenas se não for parte de 'meia-noite'
-        if re.search(r'(?<!meia[-\s])\b(?:da\s+noite|da\s+tarde|a\s+noite|a\s+tarde|pela\s+tarde|pela\s+noite)\b', text_norm) and hour < 12:
+        if hora_match:
+            hour = int(hora_match.group(1))
+            minute = int(hora_match.group(2)) if (hora_match.lastindex and hora_match.lastindex >= 2 and hora_match.group(2)) else 0
+
+    if hour is not None:
+        # Aplica período sem bloquear 'e meia da noite' (apenas bloqueia 'meia-noite' literal)
+        is_pm_phrase = bool(re.search(r'\b(?:da\s+noite|da\s+tarde|a\s+noite|a\s+tarde|pela\s+tarde|pela\s+noite)\b', text_norm))
+        is_am_phrase = bool(re.search(r'\b(?:da\s+manha|pela\s+manha|na\s+manha|madrugada|manha)\b', text_norm))
+        if is_pm_phrase and hour < 12:
             hour += 12
-        elif hour in [1, 2, 3, 4, 5, 6] and not re.search(r'\b(?:da\s+manha|pela\s+manha|na\s+manha|madrugada|manha)\b', text_norm):
+        elif hour in [1, 2, 3, 4, 5, 6] and not is_am_phrase:
             hour += 12
-        elif re.search(r'\b(?:manha|madrugada)\b', text_norm) and hour == 12:
+        elif is_am_phrase and hour == 12:
             hour = 0
     else:
-        # Períodos sem hora exata
-        if re.search(r'\bmeio[\s-]dia\b', text_norm):
+        # Períodos sem hora exata ou referências a refeições
+        if re.search(r'\bdepois\s+do\s+almoco\b', text_norm):
+            hour, minute = 13, 30
+        elif re.search(r'\bdepois\s+do\s+cafe\b', text_norm):
+            hour, minute = 9, 0
+        elif re.search(r'\bdepois\s+do\s+jantar\b', text_norm):
+            hour, minute = 21, 0
+        elif re.search(r'\bmeio[\s-]dia\b', text_norm):
             hour, minute = 12, 0
         elif re.search(r'\bmeia[\s-]noite\b', text_norm):
             hour, minute = 0, 0
@@ -522,9 +575,14 @@ def clean_concise_title(transcription: str, categoria: str = "tarefa") -> str:
                     title += f" ({dose})"
                 return title
 
-        med_match = re.search(r'\b(dipirona|losartana|paracetamol|ibuprofeno|omeprazol|atenolol|metformina|sinvastatina|clonazepam|rivotril|fluoxetina|sertralina|diazepam|insulina|antibi[oó]tico|antial[eé]rgico|vitamina\s*[a-z0-9]*|col[ií]rio|pomada)\b', txt_lower)
+        med_match = re.search(r'\b(dipirona|losartana|paracetamol|ibuprofeno|omeprazol|atenolol|metformina|sinvastatina|clonazepam|rivotril|fluoxetina|sertralina|diazepam|insulina|antibi[oó]tico|antial[eé]rgico|vitamina(?:\s+[a-z0-9]+)?|col[ií]rio|pomada)\b', txt_lower)
         if med_match:
-            med = med_match.group(1).capitalize()
+            med_raw = med_match.group(1)
+            if med_raw.startswith("vitamina"):
+                parts = med_raw.split()
+                med = "Vitamina" + (f" {parts[1].upper()}" if len(parts) > 1 else "")
+            else:
+                med = med_raw.capitalize()
             title = f"Tomar {med}"
             if dose:
                 title += f" ({dose})"
@@ -539,13 +597,13 @@ def clean_concise_title(transcription: str, categoria: str = "tarefa") -> str:
     # Remove termos temporais, dias da semana e datas (com e sem acento)
     patterns_to_remove = [
         r'\b(?:para|na|no|em|[aàá]s?|ao|de|pela)?\s*(?:hoje|amanh[aã]|depois\s+de\s+amanh[aã])\b',
+        r'\b(?:depois\s+d[ao]\s+(?:almo[cç]o|jantar|caf[eé]))\b',
         r'\b(?:ao|ao meio|meio)[\s-]dia\b',
         r'\b(?:a|a meia|meia)[\s-]noite\b',
-        r'\b[aàá]s?\s*\d{1,2}(?:[h:]\d{2})?(?:\s*(?:da\s+tarde|da\s+noite|da\s+manh[aã]|da\s+madrugada|a\s+noite|a\s+tarde|de\s+tarde|de\s+noite|de\s+manh[aã]))?\b',
+        r'\b(?:[aàá]s?\s*)?(?:\d{1,2}|uma|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|onze|doze)(?:[:h]\d{2})?(?:\s*(?:h|horas?|hrs?))?(?:\s*e\s*(?:meia|\d{1,2}))?(?:\s*(?:da\s+tarde|da\s+noite|da\s+manh[aã]|da\s+madrugada|a\s+noite|a\s+tarde|de\s+tarde|de\s+noite|de\s+manh[aã]|pela\s+manh[aã]|pela\s+tarde|pela\s+noite))?\b',
         r'\b(?:de|pela|na|a|da)?\s*(?:manh[aã]|tarde|noite|madrugada)\b',
         r'\b(?:na|no|nesta|neste|pr[oó]xim[ao])?\s*(?:segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo)(?:-feira)?\b',
         r'\b(?:das|de)\s*(?:\d{1,2}|uma|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|onze|doze)(?:[h:]\d{2})?\s*(?:[aàá]s?|at[eé]|at[eé]\s+[aàá]s?|a)\s*(?:\d{1,2}|uma|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|onze|doze)(?:[h:]\d{2})?\b',
-        r'\b\d{1,2}\s*h(?:oras?)?\b',
         r'\bdaqui\s+a\s+\d+\s*(?:minutos?|horas?|dias?)\b',
         r'\bem\s+\d+\s*(?:minutos?|horas?|dias?)\b',
         r'\bpara\s+o\s+dia\s+\d{1,2}(?:\s+de\s+[a-z]+)?\b',
@@ -588,6 +646,7 @@ def clean_concise_title(transcription: str, categoria: str = "tarefa") -> str:
     t = re.sub(r'\bmeu\s+(v[oô]|av[oô])\b', 'o Avô', t, flags=re.IGNORECASE)
     t = re.sub(r'\bminha\s+m[aã]e\b', 'a Mãe', t, flags=re.IGNORECASE)
     t = re.sub(r'\bmeu\s+pai\b', 'o Pai', t, flags=re.IGNORECASE)
+    t = re.sub(r'\bpra\s+([ao])\b', r'para \1', t, flags=re.IGNORECASE)
 
     # Limpa conectivos e preposições que sobraram no começo ou fim repetidamente
     for _ in range(4):
