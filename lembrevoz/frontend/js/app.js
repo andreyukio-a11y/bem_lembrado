@@ -2438,10 +2438,13 @@ function initApp() {
   // 10. Mascote Elefante e Avatares Minimalistas
   // ==========================================================
   function getActiveAvatarConfig() {
+    const def = window.BemLembradoAvatars ? window.BemLembradoAvatars.getDefaultConfig() : { bgColor: "#bae6fd" };
     if (activeProfile && activeProfile.avatarConfig) {
-      return activeProfile.avatarConfig;
+      const cfg = { ...def, ...activeProfile.avatarConfig };
+      if (cfg.hair === "short") cfg.hair = "short_wavy";
+      return cfg;
     }
-    return window.BemLembradoAvatars ? window.BemLembradoAvatars.getDefaultConfig() : { type: "elephant", bgColor: "#0284c7" };
+    return def;
   }
 
   function renderUserAvatars() {
@@ -2449,11 +2452,16 @@ function initApp() {
     const cfg = getActiveAvatarConfig();
     const headerAvatarBtn = document.getElementById("header-avatar-btn");
     const settingsAvatarPreview = document.getElementById("settings-avatar-preview");
+    const onboardingMascotWrap = document.getElementById("onboarding-mascot-wrap");
+
     if (headerAvatarBtn) {
-      headerAvatarBtn.innerHTML = window.BemLembradoAvatars.renderSvg(cfg, "neutral", 36);
+      headerAvatarBtn.innerHTML = window.BemLembradoAvatars.renderSvg(cfg, null, 36);
     }
     if (settingsAvatarPreview) {
-      settingsAvatarPreview.innerHTML = window.BemLembradoAvatars.renderSvg(cfg, "neutral", 44);
+      settingsAvatarPreview.innerHTML = window.BemLembradoAvatars.renderSvg(cfg, null, 44);
+    }
+    if (onboardingMascotWrap && window.BemLembradoAvatars.renderMascot) {
+      onboardingMascotWrap.innerHTML = window.BemLembradoAvatars.renderMascot("happy", 82);
     }
   }
 
@@ -2464,7 +2472,8 @@ function initApp() {
     const wrap = document.getElementById("celebration-avatar-wrap");
     const sub = document.getElementById("celebration-sub");
     if (!toast || !wrap) return;
-    wrap.innerHTML = window.BemLembradoAvatars.renderSvg(getActiveAvatarConfig(), "happy", 46);
+    // Mascote Elefante fixo comemora com o usuário (como a corujinha do Duolingo)
+    wrap.innerHTML = window.BemLembradoAvatars.renderMascot("happy", 50);
     if (sub) sub.textContent = subText;
     toast.style.display = "flex";
     if (celebrationTimer) clearTimeout(celebrationTimer);
@@ -2473,53 +2482,140 @@ function initApp() {
     }, 3200);
   }
 
-  // Modal de Personalização de Avatar
+  // Modal de Personalização de Avatar (Estilo Modular Duolingo)
   const avatarModal = document.getElementById("avatar-modal");
   const btnCloseAvatarModal = document.getElementById("btn-close-avatar-modal");
   const headerAvatarBtn = document.getElementById("header-avatar-btn");
   const btnOpenAvatarModal = document.getElementById("btn-open-avatar-modal");
   const btnSaveAvatar = document.getElementById("btn-save-avatar");
+  const avatarTabContent = document.getElementById("avatar-tab-content");
   let draftAvatarConfig = getActiveAvatarConfig();
+  let activeAvatarTab = "skin";
+
+  const AVATAR_SKIN_TONES = [
+    "#6b442a", "#8d5524", "#a66e4e", "#c68642", "#d99b72",
+    "#e0ac69", "#f1c27d", "#f6c9a5", "#fbdcc4", "#fdece0"
+  ];
+  const AVATAR_BG_COLORS = [
+    "#bae6fd", "#bbf7d0", "#ddd6fe", "#fef08a", "#fbcfe8", "#cbd5e1", "#0284c7", "#10b981"
+  ];
+  const AVATAR_EYE_COLORS = ["#1e293b", "#78350f", "#ca8a04", "#15803d", "#0284c7", "#7c3aed"];
+  const AVATAR_HAIR_COLORS = ["#1e293b", "#5c3a21", "#7c2d12", "#b45309", "#d97706", "#eab308", "#cbd5e1", "#db2777"];
+  const AVATAR_GLASSES_COLORS = ["#0284c7", "#1e293b", "#7c3aed", "#16a34a", "#dc2626", "#d97706"];
+  const AVATAR_SHIRT_COLORS = ["#0284c7", "#16a34a", "#7c3aed", "#ea580c", "#db2777", "#334155", "#0d9488"];
+
+  function _swatchRow(label, colors, currentVal, propName) {
+    const dots = colors.map(c => `
+      <button type="button" class="swatch-dot ${currentVal === c ? "active" : ""}" data-prop="${propName}" data-val="${c}" style="background: ${c};"></button>
+    `).join("");
+    return `<div class="avatar-section"><span class="avatar-section-label">${label}</span><div class="swatch-grid">${dots}</div></div>`;
+  }
+
+  function _thumbGrid(label, items, propName) {
+    const cards = items.map(it => {
+      const previewCfg = { ...draftAvatarConfig, [propName]: it.val };
+      const isSelected = draftAvatarConfig[propName] === it.val;
+      const svg = window.BemLembradoAvatars.renderSvg(previewCfg, null, 52);
+      return `
+        <button type="button" class="avatar-thumb-card ${isSelected ? "active" : ""}" data-prop="${propName}" data-val="${it.val}">
+          ${svg}
+          <span>${it.label}</span>
+        </button>
+      `;
+    }).join("");
+    return `<div class="avatar-section"><span class="avatar-section-label">${label}</span><div class="avatar-thumb-grid">${cards}</div></div>`;
+  }
+
+  function renderAvatarTabPanel() {
+    if (!avatarTabContent || !window.BemLembradoAvatars) return;
+    let html = "";
+
+    if (activeAvatarTab === "skin") {
+      html += _swatchRow("Tom da pele", AVATAR_SKIN_TONES, draftAvatarConfig.skin, "skin");
+      html += _swatchRow("Cor de fundo", AVATAR_BG_COLORS, draftAvatarConfig.bgColor, "bgColor");
+    } else if (activeAvatarTab === "face") {
+      html += _swatchRow("Cor dos olhos", AVATAR_EYE_COLORS, draftAvatarConfig.eyeColor, "eyeColor");
+      html += _thumbGrid("Expressão", [
+        { val: "happy_open", label: "Alegre" },
+        { val: "smile", label: "Sorriso" },
+        { val: "calm", label: "Sereno" },
+        { val: "wink", label: "Piscadinha" }
+      ], "expression");
+    } else if (activeAvatarTab === "hair") {
+      html += _swatchRow("Cor do cabelo", AVATAR_HAIR_COLORS, draftAvatarConfig.hairColor, "hairColor");
+      html += _thumbGrid("Estilo de cabelo", [
+        { val: "long_straight", label: "Longo Liso" },
+        { val: "long_wavy", label: "Longo Ondulado" },
+        { val: "bob", label: "Chanel / Médio" },
+        { val: "bob_bangs", label: "Médio Franja" },
+        { val: "bun", label: "Coque Alto" },
+        { val: "double_bun", label: "Dois Coques" },
+        { val: "ponytail", label: "Rabo de Cavalo" },
+        { val: "curly", label: "Cacheado" },
+        { val: "short_wavy", label: "Curto Clássico" },
+        { val: "short_spiky", label: "Topete" },
+        { val: "buzz", label: "Bem Curto" },
+        { val: "bald", label: "Careca" }
+      ], "hair");
+    } else if (activeAvatarTab === "glasses") {
+      html += _swatchRow("Cor dos óculos", AVATAR_GLASSES_COLORS, draftAvatarConfig.glassesColor, "glassesColor");
+      html += _thumbGrid("Óculos", [
+        { val: "none", label: "Sem óculos" },
+        { val: "round", label: "Redondo" },
+        { val: "square", label: "Quadrado" },
+        { val: "sunglasses", label: "Escuros" }
+      ], "glasses");
+      html += _thumbGrid("Brincos", [
+        { val: "none", label: "Sem brincos" },
+        { val: "studs", label: "Pontinho" },
+        { val: "hoops", label: "Argolas" }
+      ], "earrings");
+    } else if (activeAvatarTab === "outfit") {
+      html += _swatchRow("Cor da roupa", AVATAR_SHIRT_COLORS, draftAvatarConfig.shirtColor, "shirtColor");
+      html += _thumbGrid("Modelo da roupa", [
+        { val: "turtleneck", label: "Gola Alta" },
+        { val: "crew", label: "Camiseta" },
+        { val: "vneck", label: "Gola V" },
+        { val: "collar", label: "Colarinho" }
+      ], "shirtStyle");
+      html += _thumbGrid("Barba ou bigode", [
+        { val: "none", label: "Sem barba" },
+        { val: "mustache", label: "Bigode" },
+        { val: "goatee", label: "Cavanhaque" },
+        { val: "beard", label: "Barba Cheia" }
+      ], "facialHair");
+    }
+
+    avatarTabContent.innerHTML = html;
+
+    avatarTabContent.querySelectorAll("[data-prop]").forEach(el => {
+      el.addEventListener("click", () => {
+        const prop = el.getAttribute("data-prop");
+        const val = el.getAttribute("data-val");
+        if (prop && val !== null) {
+          draftAvatarConfig[prop] = val;
+          refreshAvatarCustomizerUI();
+        }
+      });
+    });
+  }
 
   function refreshAvatarCustomizerUI() {
     if (!window.BemLembradoAvatars) return;
     const livePreview = document.getElementById("avatar-live-preview");
     const streakBadge = document.getElementById("avatar-streak-badge");
-    const personFields = document.getElementById("avatar-person-fields");
-    const mustacheBtn = document.getElementById("acc-mustache-btn");
 
     if (livePreview) {
-      livePreview.innerHTML = window.BemLembradoAvatars.renderSvg(draftAvatarConfig, "happy", 92);
+      livePreview.innerHTML = window.BemLembradoAvatars.renderSvg(draftAvatarConfig, null, 114);
     }
     if (streakBadge) {
       const doneCount = allLoadedItems.filter(i => i.status === "concluido" || i.confirmado_tomado).length;
-      streakBadge.textContent = doneCount === 1 ? "1 lembrete concluido" : `${doneCount} lembretes concluidos`;
+      streakBadge.textContent = doneCount === 1 ? "1 lembrete concluído" : `${doneCount} lembretes concluídos`;
     }
-    if (personFields) {
-      personFields.style.display = draftAvatarConfig.type === "person" ? "block" : "none";
-    }
-    if (mustacheBtn) {
-      mustacheBtn.style.display = draftAvatarConfig.type === "person" ? "inline-block" : "none";
-    }
-
-    document.querySelectorAll("#avatar-type-pills .avatar-pill-btn").forEach(b => {
-      b.classList.toggle("active", b.getAttribute("data-type") === draftAvatarConfig.type);
+    document.querySelectorAll("#avatar-tabs-bar .avatar-tab-icon").forEach(t => {
+      t.classList.toggle("active", t.getAttribute("data-tab") === activeAvatarTab);
     });
-    document.querySelectorAll("#avatar-bg-swatches .swatch-dot").forEach(b => {
-      b.classList.toggle("active", b.getAttribute("data-bg") === draftAvatarConfig.bgColor);
-    });
-    document.querySelectorAll("#avatar-skin-swatches .swatch-dot").forEach(b => {
-      b.classList.toggle("active", b.getAttribute("data-skin") === draftAvatarConfig.skin);
-    });
-    document.querySelectorAll("#avatar-hair-pills .avatar-pill-btn").forEach(b => {
-      b.classList.toggle("active", b.getAttribute("data-hair") === draftAvatarConfig.hair);
-    });
-    document.querySelectorAll("#avatar-haircolor-swatches .swatch-dot").forEach(b => {
-      b.classList.toggle("active", b.getAttribute("data-haircolor") === draftAvatarConfig.hairColor);
-    });
-    document.querySelectorAll("#avatar-acc-pills .avatar-pill-btn").forEach(b => {
-      b.classList.toggle("active", b.getAttribute("data-acc") === draftAvatarConfig.accessory);
-    });
+    renderAvatarTabPanel();
   }
 
   function openAvatarCustomizer() {
@@ -2534,42 +2630,9 @@ function initApp() {
     btnCloseAvatarModal.addEventListener("click", () => { avatarModal.style.display = "none"; });
   }
 
-  document.querySelectorAll("#avatar-type-pills .avatar-pill-btn").forEach(btn => {
-    btn.addEventListener("click", () => {
-      draftAvatarConfig.type = btn.getAttribute("data-type");
-      if (draftAvatarConfig.type === "elephant" && draftAvatarConfig.accessory === "mustache") {
-        draftAvatarConfig.accessory = "none";
-      }
-      refreshAvatarCustomizerUI();
-    });
-  });
-  document.querySelectorAll("#avatar-bg-swatches .swatch-dot").forEach(btn => {
-    btn.addEventListener("click", () => {
-      draftAvatarConfig.bgColor = btn.getAttribute("data-bg");
-      refreshAvatarCustomizerUI();
-    });
-  });
-  document.querySelectorAll("#avatar-skin-swatches .swatch-dot").forEach(btn => {
-    btn.addEventListener("click", () => {
-      draftAvatarConfig.skin = btn.getAttribute("data-skin");
-      refreshAvatarCustomizerUI();
-    });
-  });
-  document.querySelectorAll("#avatar-hair-pills .avatar-pill-btn").forEach(btn => {
-    btn.addEventListener("click", () => {
-      draftAvatarConfig.hair = btn.getAttribute("data-hair");
-      refreshAvatarCustomizerUI();
-    });
-  });
-  document.querySelectorAll("#avatar-haircolor-swatches .swatch-dot").forEach(btn => {
-    btn.addEventListener("click", () => {
-      draftAvatarConfig.hairColor = btn.getAttribute("data-haircolor");
-      refreshAvatarCustomizerUI();
-    });
-  });
-  document.querySelectorAll("#avatar-acc-pills .avatar-pill-btn").forEach(btn => {
-    btn.addEventListener("click", () => {
-      draftAvatarConfig.accessory = btn.getAttribute("data-acc");
+  document.querySelectorAll("#avatar-tabs-bar .avatar-tab-icon").forEach(tabBtn => {
+    tabBtn.addEventListener("click", () => {
+      activeAvatarTab = tabBtn.getAttribute("data-tab") || "skin";
       refreshAvatarCustomizerUI();
     });
   });
@@ -2580,7 +2643,7 @@ function initApp() {
       saveStoredProfiles(profilesList);
       renderUserAvatars();
       if (avatarModal) avatarModal.style.display = "none";
-      showAvatarCelebration("Avatar atualizado com sucesso!");
+      showAvatarCelebration("Avatar salvo com sucesso!");
     });
   }
 
