@@ -36,6 +36,11 @@ class MainActivity : AppCompatActivity() {
                 .apply()
             runOnUiThread { triggerWidgetRefresh() }
         }
+
+        @JavascriptInterface
+        fun syncAlarms(itemsJson: String?) {
+            AlarmScheduler.syncFromJson(this@MainActivity, itemsJson ?: "[]")
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")

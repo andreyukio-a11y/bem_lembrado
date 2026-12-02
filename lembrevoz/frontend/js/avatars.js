@@ -19,7 +19,8 @@
     glasses: "none", // "none" | "round" | "square" | "sunglasses"
     glassesColor: "#0284c7",
     earrings: "none", // "none" | "studs" | "hoops"
-    facialHair: "none" // "none" | "mustache" | "goatee" | "beard"
+    facialHair: "none", // "none" | "mustache" | "goatee" | "beard"
+    faceDetails: "none" // "none" | "lines_soft" | "lines_mature" | "freckles"
   };
 
   function _shadeColor(hex, percent) {
@@ -323,9 +324,10 @@
     `;
   }
 
-  function _getFaceFeatures(expression, eyeColor, skinColor, hairColor, uid) {
+  function _getFaceFeatures(expression, eyeColor, skinColor, hairColor, uid, faceDetails = "none") {
     const noseColor = _skinToneStroke(skinColor, 0.55);
     const strokeTone = _skinToneStroke(skinColor, 1.0);
+    const detailTone = _skinToneStroke(skinColor, 0.65);
     const browColor = _shadeColor(hairColor || "#5c3a21", -5);
 
     const nose = `<path d="M48.8 47.4 Q50 45.4 51.2 47.4 Q52.2 50.2 50 50.5 Q47.8 50.2 48.8 47.4 Z" fill="${noseColor}"/>`;
@@ -406,7 +408,35 @@
       mouth = `<path d="M44 56.5 Q50 60 56 56.5" fill="none" stroke="${strokeTone}" stroke-width="1.75" stroke-linecap="round"/>`;
     }
 
-    return `${brows}${eyes}${nose}${mouth}`;
+    let details = "";
+    if (faceDetails === "lines_soft" || faceDetails === "lines_mature") {
+      const op = faceDetails === "lines_mature" ? "0.52" : "0.42";
+      const sw = faceDetails === "lines_mature" ? "1.25" : "1.1";
+      details = `
+        <path d="M33.2 42.6 Q31.4 44.2 33 45.8" fill="none" stroke="${detailTone}" stroke-width="${sw}" stroke-linecap="round" opacity="${op}"/>
+        <path d="M66.8 42.6 Q68.6 44.2 67 45.8" fill="none" stroke="${detailTone}" stroke-width="${sw}" stroke-linecap="round" opacity="${op}"/>
+        <path d="M39.5 52.8 Q37.5 56.2 38.8 59.2" fill="none" stroke="${detailTone}" stroke-width="${sw}" stroke-linecap="round" opacity="${op}"/>
+        <path d="M60.5 52.8 Q62.5 56.2 61.2 59.2" fill="none" stroke="${detailTone}" stroke-width="${sw}" stroke-linecap="round" opacity="${op}"/>
+      `;
+      if (faceDetails === "lines_mature") {
+        details += `
+          <path d="M43 31.8 Q50 30.8 57 31.8" fill="none" stroke="${detailTone}" stroke-width="1.15" stroke-linecap="round" opacity="0.38"/>
+          <path d="M37 47.4 Q40.5 48.8 43.5 47.7" fill="none" stroke="${detailTone}" stroke-width="1.05" stroke-linecap="round" opacity="0.35"/>
+          <path d="M56.5 47.7 Q59.5 48.8 63 47.4" fill="none" stroke="${detailTone}" stroke-width="1.05" stroke-linecap="round" opacity="0.35"/>
+        `;
+      }
+    } else if (faceDetails === "freckles") {
+      details = `
+        <circle cx="35.5" cy="50.5" r="0.9" fill="${detailTone}" opacity="0.5"/>
+        <circle cx="38.2" cy="51.8" r="0.8" fill="${detailTone}" opacity="0.45"/>
+        <circle cx="36.2" cy="53.1" r="0.8" fill="${detailTone}" opacity="0.45"/>
+        <circle cx="64.5" cy="50.5" r="0.9" fill="${detailTone}" opacity="0.5"/>
+        <circle cx="61.8" cy="51.8" r="0.8" fill="${detailTone}" opacity="0.45"/>
+        <circle cx="63.8" cy="53.1" r="0.8" fill="${detailTone}" opacity="0.45"/>
+      `;
+    }
+
+    return `${brows}${details}${eyes}${nose}${mouth}`;
   }
 
   function _getAccessories(glasses, glassesColor, earrings, facialHair, hairColor) {
@@ -497,7 +527,7 @@
       <!-- Cabeça estilo geométrico arredondado -->
       <rect x="29" y="25" width="42" height="41" rx="17" fill="${cfg.skin}"/>
       <!-- Expressão facial (olhos naturais com pálpebra + boca suave) -->
-      ${_getFaceFeatures(expr, cfg.eyeColor, cfg.skin, cfg.hairColor, uid)}
+      ${_getFaceFeatures(expr, cfg.eyeColor, cfg.skin, cfg.hairColor, uid, cfg.faceDetails)}
       <!-- Cabelo frontal encaixado na cabeça -->
       ${hairLayers.front}
       <!-- Barba, brincos e óculos -->

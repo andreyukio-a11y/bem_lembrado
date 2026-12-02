@@ -123,9 +123,8 @@ def _call_gemini_api(transcription: str, current_time: datetime, api_key: str = 
 
     active_key = api_key or get_gemini_api_key() or GEMINI_API_KEY
     models_to_try = [
-        "gemini-3.8-flash",
-        "gemini-3.7-flash",
-        "gemini-3.5-flash",
+        "gemini-2.5-flash",
+        "gemini-2.0-flash",
         "gemini-flash-latest"
     ]
     
@@ -133,30 +132,26 @@ def _call_gemini_api(transcription: str, current_time: datetime, api_key: str = 
 Você é o assistente inteligente do aplicativo 'Bem Lembrado'.
 Analise o comando de voz do usuário. O usuário pode ter falado UMA ou VÁRIAS atividades/tarefas/remédios em uma única frase contínua (exemplo: "tenho uma reunião às 14h, preciso comprar pão e tomar o remédio às 18h").
 
-ATENÇÃO CRUCIAL PARA MÚLTIPLAS DEMANDAS:
+ATENÇÃO CRUCIAL PARA MÚLTIPLAS DEMANDAS E NOMES DE REMÉDIOS:
 - Separe rigorosamente cada atividade individual. NUNCA misture o horário de uma atividade com o remédio ou tarefa de outra!
-- Se o usuário disser "remédio para pressão às 8h e remédio para ansiedade à meia-noite", gere EXATAMENTE 2 itens:
-  Item 1: titulo "Remédio de Pressão", horário 08:00 (ou do dia indicado).
-  Item 2: titulo "Remédio de Ansiedade", horário 00:00 (meia-noite).
+- NUNCA substitua o nome de um medicamento falado pelo usuário por "Tomar Remédio"!
+  * "tomar um remédio chamado Dorflex todos os dias às 10h" -> titulo "Tomar Dorflex", recorrencia "diario".
+  * "tomar Buscopan às 8h" -> titulo "Tomar Buscopan".
+  * "remédio para pressão às 8h e remédio para ansiedade à meia-noite" -> Item 1: "Remédio de Pressão", Item 2: "Remédio de Ansiedade".
 
 Regras de cada item:
 1. 'categoria': exatamente uma destas: "medicacao", "compromisso" ou "tarefa".
-2. 'titulo': Título elegante, profissional e resumido (máximo 2 a 4 palavras), no infinitivo ou substantivo.
-   - NUNCA copie a fala do usuário literalmente. Transforme frases conversacionais em títulos objetivos:
-     * "eu tenho que ir na casa da minha vó" -> "Visitar a Avó"
-     * "fazer almoço à 1 da tarde" -> "Fazer Almoço"
-     * "tenho uma atividade avaliativa" -> "Atividade Avaliativa" ou "Prova"
-     * "reunião com o cliente tal" -> "Reunião de Trabalho"
-     * "passar na farmácia pegar gaze" -> "Farmácia"
-     * "levar o carro na oficina" -> "Oficina Mecânica"
-     * "comprar pão e leite" -> "Comprar Pão e Leite"
-     * "fazer caminhada no parque" -> "Caminhada"
-     * "remédio do coração" -> "Remédio do Coração"
-   - NUNCA inclua pronomes ("eu", "minha"), preâmbulos ("eu tenho que", "preciso", "não esquecer de", "vou", "ir na"), nem datas ou horários no título.
-3. 'data_hora_alvo': Data e hora no formato ISO (YYYY-MM-DDTHH:MM:SS) de início calculadas a partir da fala (ou null se não informada).
-4. 'data_hora_fim': Data e hora no formato ISO (YYYY-MM-DDTHH:MM:SS) de término quando a fala indicar um intervalo/duração (ex: "reunião das 14h às 16h", "aula das 8h às 11h") ou null.
-5. 'tipo_notificacao': "alarme" (para medicamentos ou urgentes), "notificacao" (compromissos) ou "silencioso" (tarefas simples), a menos que solicitado diferente pelo usuário.
+2. 'titulo': Título elegante, profissional e resumido (máximo 2 a 5 palavras), preservando sempre o nome do remédio ou atividade.
+   - Exemplos: "eu tenho que ir na casa da minha vó" -> "Visitar a Avó"; "fazer almoço à 1 da tarde" -> "Fazer Almoço"; "tomar um remédio chamado Dorflex" -> "Tomar Dorflex".
+   - NUNCA inclua pronomes ("eu", "ele", "ela", "minha"), preâmbulos ("eu tenho que", "preciso", "não esquecer de"), nem datas/horários/recorrência no título.
+3. 'data_hora_alvo': Data e hora no formato ISO (YYYY-MM-DDTHH:MM:SS) de início da primeira ocorrência (ou null se não informada).
+4. 'data_hora_fim': Data e hora no formato ISO (YYYY-MM-DDTHH:MM:SS) de término quando houver intervalo/duração, ou null.
+5. 'tipo_notificacao': "alarme" (para medicamentos ou urgentes), "notificacao" (compromissos) ou "silencioso" (tarefas simples).
 6. 'tempo_checagem_minutos': 15 para medicação.
+7. 'recorrencia': "nenhuma", "diario" (ex: "todos os dias", "todo dia", "toda manhã"), "semanal" (ex: "toda segunda e quarta", "nos fins de semana") ou "intervalo_horas" (ex: "de 8 em 8 horas", "a cada 6 horas").
+8. 'dias_semana': string com índices separados por vírgula onde 0=Dom, 1=Seg, 2=Ter, 3=Qua, 4=Qui, 5=Sex, 6=Sab (ex: "1,3,5") quando 'recorrencia' for "semanal", ou "".
+9. 'intervalo_horas': número inteiro (ex: 8 para "a cada 8 horas"), ou 0.
+10. 'doses_restantes': número inteiro se o usuário definir duração/quantidade (ex: "por 7 dias" -> 7), ou null.
 
 Data e hora atual de referência: {current_time.strftime('%Y-%m-%d %H:%M:%S')} (Dia da semana: {current_time.strftime('%A')}).
 Frase dita pelo usuário: "{transcription}"
@@ -170,7 +165,11 @@ Responda APENAS com um objeto JSON válido:
       "data_hora_alvo": "YYYY-MM-DDTHH:MM:SS" ou null,
       "data_hora_fim": "YYYY-MM-DDTHH:MM:SS" ou null,
       "tipo_notificacao": "alarme" | "notificacao" | "silencioso",
-      "tempo_checagem_minutos": 15
+      "tempo_checagem_minutos": 15,
+      "recorrencia": "nenhuma" | "diario" | "semanal" | "intervalo_horas",
+      "dias_semana": "",
+      "intervalo_horas": 0,
+      "doses_restantes": null
     }}
   ]
 }}
@@ -189,7 +188,7 @@ Responda APENAS com um objeto JSON válido:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={active_key}"
         req = urllib.request.Request(url, data=req_data, headers={"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=6) as response:
+            with urllib.request.urlopen(req, timeout=12) as response:
                 if response.status == 200:
                     res_body = response.read().decode('utf-8')
                     data = json.loads(res_body)
@@ -414,15 +413,16 @@ def _rule_based_single_extraction(transcription: str, current_time: datetime) ->
                 break
 
     # 3. Resolução de Intervalos em Minutos e Horas
+    rec_type, rec_days, rec_hours, doses_restantes = _detect_recurrence(text_norm)
     min_match = re.search(r'(?:daqui\s+a|em)\s+(\d+)\s*minuto', text_norm)
     if min_match:
         target_dt = current_time + timedelta(minutes=int(min_match.group(1)))
-        return _format_result(categoria, transcription, target_dt, None, _detect_notification_type(text_norm, categoria))
+        return _format_result(categoria, transcription, target_dt, None, _detect_notification_type(text_norm, categoria), rec_type, rec_days, rec_hours, doses_restantes)
 
     hour_rel_match = re.search(r'(?:daqui\s+a|em)\s+(\d+)\s*horas?', text_norm)
     if hour_rel_match:
         target_dt = current_time + timedelta(hours=int(hour_rel_match.group(1)))
-        return _format_result(categoria, transcription, target_dt, None, _detect_notification_type(text_norm, categoria))
+        return _format_result(categoria, transcription, target_dt, None, _detect_notification_type(text_norm, categoria), rec_type, rec_days, rec_hours, doses_restantes)
 
     # 4. Detecção de Intervalo Determinado (Início e Término, ex: "das 2 às 4", "das 14h às 16h")
     tipo_notificacao = _detect_notification_type(text_norm, categoria)
@@ -447,7 +447,7 @@ def _rule_based_single_extraction(transcription: str, current_time: datetime) ->
             target_date = candidate_dt.date()
         target_dt = candidate_dt
         end_dt = datetime(target_date.year, target_date.month, target_date.day, h2, m2)
-        return _format_result(categoria, transcription, target_dt, end_dt, tipo_notificacao)
+        return _format_result(categoria, transcription, target_dt, end_dt, tipo_notificacao, rec_type, rec_days, rec_hours, doses_restantes)
 
     # 5. Horário Explícito ou Período do Dia
     hour = None
@@ -526,7 +526,60 @@ def _rule_based_single_extraction(transcription: str, current_time: datetime) ->
         else:
             target_dt = current_time + timedelta(hours=1)
 
-    return _format_result(categoria, transcription, target_dt, None, tipo_notificacao)
+    return _format_result(categoria, transcription, target_dt, None, tipo_notificacao, rec_type, rec_days, rec_hours, doses_restantes)
+
+def _detect_recurrence(text_norm: str) -> tuple:
+    """Identifica frequência e recorrência natural falada pelo usuário.
+    Retorna (recorrencia, dias_semana_str, intervalo_horas, doses_restantes).
+    Convenção dias_semana: 0=Dom, 1=Seg, 2=Ter, 3=Qua, 4=Qui, 5=Sex, 6=Sab.
+    """
+    recorrencia = "nenhuma"
+    dias_semana = ""
+    intervalo_horas = 0
+    doses_restantes = None
+
+    # Duração ou quantidade explícita: "por 7 dias", "durante 5 dias", "3 vezes"
+    dur_dias = re.search(r'\b(?:por|durante)\s+(\d+)\s+dias?\b', text_norm)
+    if dur_dias:
+        doses_restantes = int(dur_dias.group(1))
+    else:
+        qtd_vezes = re.search(r'\b(\d+)\s+vezes\b', text_norm)
+        if qtd_vezes:
+            doses_restantes = int(qtd_vezes.group(1))
+
+    # Intervalo de horas: "de 8 em 8 horas", "a cada 6 horas", "cada 12 horas"
+    interval_h = re.search(r'\b(?:de|a cada|cada)\s+(\d{1,2})\s*(?:em\s+\d{1,2}\s*)?horas?\b', text_norm)
+    if interval_h and not re.search(r'\bdaqui\s+a\b', text_norm):
+        h_val = int(interval_h.group(1))
+        if 1 <= h_val <= 24:
+            recorrencia = "intervalo_horas"
+            intervalo_horas = h_val
+            return (recorrencia, dias_semana, intervalo_horas, doses_restantes)
+
+    # Dias específicos da semana quando mencionados com recorrência ("toda segunda e quarta", "segunda, quarta e sexta", "fins de semana")
+    if re.search(r'\b(?:fins?\s+de\s+semana|fim\s+de\s+semana|sabado\s+e\s+domingo)\b', text_norm):
+        return ("semanal", "0,6", 0, doses_restantes)
+    if re.search(r'\b(?:dias\s+uteis|segunda\s+a\s+sexta)\b', text_norm):
+        return ("semanal", "1,2,3,4,5", 0, doses_restantes)
+
+    dia_map = [
+        (r'\bdomingo\b', "0"),
+        (r'\bsegunda(?:-feira)?\b', "1"),
+        (r'\bterca(?:-feira)?\b', "2"),
+        (r'\bquarta(?:-feira)?\b', "3"),
+        (r'\bquinta(?:-feira)?\b', "4"),
+        (r'\bsexta(?:-feira)?\b', "5"),
+        (r'\bsabado\b', "6"),
+    ]
+    matched_days = [idx for pat, idx in dia_map if re.search(pat, text_norm)]
+    if matched_days and (len(matched_days) > 1 or re.search(r'\b(?:tod[oa]s?\s+[ao]s?|toda|sempre)\b', text_norm)):
+        return ("semanal", ",".join(matched_days), 0, doses_restantes)
+
+    # Diário: "todos os dias", "todo dia", "diariamente", "toda manhã/noite", "sempre"
+    if re.search(r'\b(?:todos?\s+os\s+dias|todo\s+dia|todo\s+o\s+dia|diariamente|toda\s+(?:manha|tarde|noite)|sempre)\b', text_norm):
+        recorrencia = "diario"
+
+    return (recorrencia, dias_semana, intervalo_horas, doses_restantes)
 
 def _detect_notification_type(text_norm: str, categoria: str) -> str:
     """Identifica o modo de alerta pedido na fala ou aplica o padrão da categoria."""
@@ -558,6 +611,19 @@ def clean_concise_title(transcription: str, categoria: str = "tarefa") -> str:
         dose_match = re.search(r'(\d+(?:[.,]\d+)?\s*(?:mg|ml|g|caps|comprimidos|gotas))', txt_lower)
         dose = dose_match.group(1) if dose_match else ""
 
+        # Nome explícito: "chamado Dorflex", "chamada Neosaldina", "com nome de Glifage"
+        named_match = re.search(
+            r'\b(?:chamad[oa]|nome(?:\s+de)?)\s+(?:de\s+)?([a-zÀ-ÿ0-9\-]+(?:\s+(?!eu\b|ele\b|ela\b|que\b|todos?\b|toda\b|as\b|[aà]\b|de\b|para\b|por\b|com\b|no\b|na\b|hoje\b|amanh[aã]\b)[a-zÀ-ÿ0-9\-]+)?)',
+            txt_lower
+        )
+        if named_match:
+            med_named = " ".join(w.capitalize() for w in named_match.group(1).strip().split())
+            if med_named and med_named.lower() not in {"remedio", "remédio", "medicacao", "medicação", "comprimido"}:
+                title = f"Tomar {med_named}"
+                if dose:
+                    title += f" ({dose})"
+                return title
+
         # Mapeamento semântico de condições / finalidades de remédios
         condicoes = [
             (r'\bpress[aã]o\b', 'Remédio de Pressão'),
@@ -569,7 +635,6 @@ def clean_concise_title(transcription: str, categoria: str = "tarefa") -> str:
             (r'\btireoide\b', 'Remédio de Tireoide'),
             (r'\b(?:dormir|sono)\b', 'Remédio para Dormir'),
             (r'\bcalmante\b', 'Tomar Calmante'),
-            (r'\bdor\b', 'Remédio para Dor'),
             (r'\bfebre\b', 'Remédio para Febre'),
             (r'\bgripe\b', 'Remédio para Gripe'),
         ]
@@ -580,7 +645,10 @@ def clean_concise_title(transcription: str, categoria: str = "tarefa") -> str:
                     title += f" ({dose})"
                 return title
 
-        med_match = re.search(r'\b(dipirona|losartana|paracetamol|ibuprofeno|omeprazol|atenolol|metformina|sinvastatina|clonazepam|rivotril|fluoxetina|sertralina|diazepam|insulina|antibi[oó]tico|antial[eé]rgico|vitamina(?:\s+[a-z0-9]+)?|col[ií]rio|pomada)\b', txt_lower)
+        med_match = re.search(
+            r'\b(dorflex|neosaldina|torsilax|buscopan|novalgina|dipirona|losartana|paracetamol|ibuprofeno|omeprazol|pantoprazol|esomeprazol|atenolol|metformina|glifage|sinvastatina|clonazepam|rivotril|fluoxetina|sertralina|diazepam|insulina|amoxicilina|azitromicina|advil|tylenol|benegrip|allegra|loratadina|prednisona|puran|levotiroxina|simeticona|luftal|dramin|plasil|cataflan|voltaren|nimesulida|antibi[oó]tico|antial[eé]rgico|vitamina(?:\s+[a-z0-9]+)?|col[ií]rio|pomada)\b',
+            txt_lower
+        )
         if med_match:
             med_raw = med_match.group(1)
             if med_raw.startswith("vitamina"):
@@ -589,6 +657,23 @@ def clean_concise_title(transcription: str, categoria: str = "tarefa") -> str:
             else:
                 med = med_raw.capitalize()
             title = f"Tomar {med}"
+            if dose:
+                title += f" ({dose})"
+            return title
+
+        # "tomar Dorflex" / "tomar o Buscopan" quando não é genérico
+        verb_med = re.search(r'\b(?:tomar|usar|aplicar|pingar|ingerir)\s+(?:o\s+|a\s+|os\s+|as\s+|um\s+|uma\s+)?([a-zÀ-ÿ0-9\-]+)', txt_lower)
+        if verb_med:
+            cand = verb_med.group(1).strip()
+            ignorar = {"remedio", "remédio", "medicacao", "medicação", "medicamento", "comprimido", "gotas", "dose", "ele", "ela", "isso", "meu", "minha", "hoje", "amanha", "amanhã", "para", "todos", "todo"}
+            if cand not in ignorar and len(cand) >= 3:
+                title = f"Tomar {cand.capitalize()}"
+                if dose:
+                    title += f" ({dose})"
+                return title
+
+        if re.search(r'\bdor\b', txt_lower):
+            title = "Remédio para Dor"
             if dose:
                 title += f" ({dose})"
             return title
@@ -676,7 +761,17 @@ def clean_concise_title(transcription: str, categoria: str = "tarefa") -> str:
     else:
         return "Lembrete de Tarefa"
 
-def _format_result(categoria: str, transcription: str, target_dt: datetime, end_dt: datetime = None, tipo_notificacao: str = 'padrao') -> dict:
+def _format_result(
+    categoria: str,
+    transcription: str,
+    target_dt: datetime,
+    end_dt: datetime = None,
+    tipo_notificacao: str = 'padrao',
+    recorrencia: str = 'nenhuma',
+    dias_semana: str = '',
+    intervalo_horas: int = 0,
+    doses_restantes: int = None
+) -> dict:
     """Higieniza o título e retorna o dicionário formatado."""
     titulo = clean_concise_title(transcription, categoria)
 
@@ -686,5 +781,9 @@ def _format_result(categoria: str, transcription: str, target_dt: datetime, end_
         "data_hora_alvo": target_dt.strftime("%Y-%m-%dT%H:%M:%S") if target_dt else None,
         "data_hora_fim": end_dt.strftime("%Y-%m-%dT%H:%M:%S") if end_dt else None,
         "tipo_notificacao": tipo_notificacao,
-        "tempo_checagem_minutos": 15
+        "tempo_checagem_minutos": 15,
+        "recorrencia": recorrencia or "nenhuma",
+        "dias_semana": dias_semana or "",
+        "intervalo_horas": intervalo_horas or 0,
+        "doses_restantes": doses_restantes
     }

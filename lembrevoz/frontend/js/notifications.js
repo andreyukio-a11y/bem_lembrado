@@ -10,6 +10,9 @@ class SoundNotificationManager {
     this.voiceFeedbackEnabled = true;
     this.speechRate = parseFloat(localStorage.getItem("bemlembrado_voice_rate")) || 0.95;
     this.swRegistration = null;
+    this.currentAudio = null;
+    this.ttsCache = new Map();
+    this.ttsRequestId = 0;
     this.initServiceWorker();
   }
 
@@ -34,22 +37,98 @@ class SoundNotificationManager {
     }
   }
 
-  // Síntese de Voz Nativa (Text-to-Speech) em Português do Brasil com velocidade configurável
-  speak(text, customRate = null) {
-    if (!this.voiceFeedbackEnabled || !("speechSynthesis" in window)) return;
+  _speakNative(text, rate) {
+    if (!("speechSynthesis" in window)) return;
     try {
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = "pt-BR";
-      utterance.rate = customRate || this.speechRate || 0.95; // Velocidade ajustável (0.8x lenta, 1.0x normal, 1.2x rápida)
+      const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+      const ptVoices = voices.filter(v => (v.lang || "").toLowerCase().startsWith("pt-br") || (v.lang || "").toLowerCase().startsWith("pt_"));
+      const preferred = ptVoices.find(v => /natural|google|luciana|francisca|thalita|maria|antonio/i.test(v.name || "")) || ptVoices[0];
+      if (preferred) utterance.voice = preferred;
+      utterance.rate = rate || 0.95;
       utterance.pitch = 1.0;
       window.speechSynthesis.speak(utterance);
     } catch (e) {
-      console.warn("Erro ao sintetizar voz:", e);
+      console.warn("Erro ao sintetizar voz nativa:", e);
     }
   }
 
-  stopSpeech() {
+  // Síntese de Voz Humana (Fish Audio / Neural TTS via /api/tts com fallback nativo)
+  async speak(text, customRate = null) {
+    if (!this.voiceFeedbackEnabled || !text || !text.trim()) return;
+    const rate = Math.min(1.5, Math.max(0.75, customRate || this.speechRate || 0.95));
+    const reqId = ++this.ttsRequestId;
+    this.stopSpeech(false);
+
+    const playAudioUrl = async (url) => {
+      if (reqId !== this.ttsRequestId) return;
+      const audio = new Audio(url);
+      audio.playbackRate = rate;
+      this.currentAudio = audio;
+      audio.onended = () => {
+        if (this.currentAudio === audio) this.currentAudio = null;
+      };
+      audio.onerror = () => {
+        if (this.currentAudio === audio) this.currentAudio = null;
+        if (reqId === this.ttsRequestId) this._speakNative(text, rate);
+      };
+      await audio.play();
+    };
+
+    try {
+      const cacheKey = text.trim();
+      if (this.ttsCache.has(cacheKey)) {
+        await playAudioUrl(this.ttsCache.get(cacheKey));
+        return;
+      }
+
+      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 14000) : null;
+      const resp = await fetch("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: cacheKey }),
+        signal: controller ? controller.signal : undefined
+      });
+      if (timer) clearTimeout(timer);
+
+      if (reqId !== this.ttsRequestId) return;
+
+      if (resp.ok) {
+        const blob = await resp.blob();
+        if (blob && blob.size > 200) {
+          const objUrl = URL.createObjectURL(blob);
+          if (this.ttsCache.size >= 25) {
+            const firstKey = this.ttsCache.keys().next().value;
+            const oldUrl = this.ttsCache.get(firstKey);
+            this.ttsCache.delete(firstKey);
+            try { URL.revokeObjectURL(oldUrl); } catch (_) {}
+          }
+          this.ttsCache.set(cacheKey, objUrl);
+          await playAudioUrl(objUrl);
+          return;
+        }
+      }
+    } catch (e) {
+      console.warn("TTS servidor indisponível, usando voz nativa:", e);
+    }
+
+    if (reqId === this.ttsRequestId) {
+      this._speakNative(text, rate);
+    }
+  }
+
+  stopSpeech(bumpReq = true) {
+    if (bumpReq) this.ttsRequestId++;
+    if (this.currentAudio) {
+      try {
+        this.currentAudio.pause();
+        this.currentAudio.currentTime = 0;
+      } catch (_) {}
+      this.currentAudio = null;
+    }
     if ("speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }

@@ -1,5 +1,6 @@
 from fastapi import FastAPI, HTTPException, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from typing import Optional
@@ -11,10 +12,10 @@ import uvicorn
 
 from database import (
     init_db, list_items, add_item, update_item_status, delete_item,
-    reschedule_item, toggle_pin, batch_delete, get_adherence_report,
-    update_item_notification, register_user, authenticate_user,
-    link_care_code, change_user_password, update_user_phone,
-    get_caregiver_phone_for_patient, get_user_by_id
+    reschedule_item, update_item_schedule, toggle_pin, batch_delete,
+    get_adherence_report, update_item_notification, register_user,
+    authenticate_user, link_care_code, change_user_password, update_user_phone,
+    get_caregiver_phone_for_patient, get_user_by_id, get_storage_backend
 )
 from ai_service import classify_and_extract, get_gemini_api_key
 from email_utils import send_welcome_email
@@ -57,11 +58,96 @@ class LoginRequest(BaseModel):
 @app.get("/api/ai/status")
 def ai_status():
     key = get_gemini_api_key()
+    fish_key = _get_fish_api_key()
     return {
         "gemini_configured": bool(key),
         "key_prefix": key[:6] + "..." if len(key) > 6 else "",
+        "tts_configured": bool(fish_key),
+        "tts_provider": "fish_audio" if fish_key else "edge_tts_fallback",
+        "storage_backend": get_storage_backend(),
         "fallback_mode": "local_rules"
     }
+
+def _get_fish_api_key() -> str:
+    for env_name in ("FISH_AUDIO_API_KEY", "FISH_API_KEY", "FISH_KEY", "FISH_AUDIO_KEY"):
+        val = os.getenv(env_name, "").strip()
+        if val:
+            return val
+    return ""
+
+class TtsRequest(BaseModel):
+    text: str
+    voice_id: Optional[str] = None
+
+@app.get("/api/tts/status")
+def tts_status():
+    fish_key = _get_fish_api_key()
+    voice_id = os.getenv("FISH_AUDIO_VOICE_ID", "1fc4379203314257aaedbb7c6ab565bb").strip()
+    return {
+        "fish_configured": bool(fish_key),
+        "key_prefix": fish_key[:6] + "..." if len(fish_key) > 6 else "",
+        "voice_id": voice_id
+    }
+
+@app.post("/api/tts")
+async def synthesize_speech(req: TtsRequest):
+    clean_text = (req.text or "").strip()
+    if not clean_text:
+        raise HTTPException(status_code=400, detail="Texto vazio para síntese de voz.")
+    clean_text = clean_text[:1800]
+
+    fish_key = _get_fish_api_key()
+    voice_id = (req.voice_id or os.getenv("FISH_AUDIO_VOICE_ID", "1fc4379203314257aaedbb7c6ab565bb")).strip()
+
+    # 1. Tenta Fish Audio (Voz Juliana / configurada)
+    if fish_key:
+        import requests as http_requests
+        for model_name in ("s2.1-pro-free", "s2.1-pro"):
+            try:
+                resp = http_requests.post(
+                    "https://api.fish.audio/v1/tts",
+                    headers={
+                        "Authorization": f"Bearer {fish_key}",
+                        "Content-Type": "application/json",
+                        "model": model_name,
+                    },
+                    json={
+                        "text": clean_text,
+                        "reference_id": voice_id,
+                        "format": "mp3",
+                    },
+                    timeout=18,
+                )
+                if resp.status_code == 200 and resp.content and len(resp.content) > 200:
+                    return Response(
+                        content=resp.content,
+                        media_type="audio/mpeg",
+                        headers={"X-TTS-Provider": f"fish-audio:{model_name}"}
+                    )
+                print(f"[TTS Fish Audio] Status {resp.status_code} ({model_name}): {resp.text[:160]}")
+            except Exception as e:
+                print(f"[TTS Fish Audio] Falha ({model_name}): {e}")
+
+    # 2. Fallback neural gratuito com Microsoft Edge TTS (Francisca pt-BR)
+    try:
+        import edge_tts
+        edge_voice = os.getenv("EDGE_TTS_VOICE", "pt-BR-FranciscaNeural")
+        communicate = edge_tts.Communicate(clean_text, edge_voice)
+        audio_chunks = []
+        async for chunk in communicate.stream():
+            if chunk.get("type") == "audio" and chunk.get("data"):
+                audio_chunks.append(chunk["data"])
+        audio_bytes = b"".join(audio_chunks)
+        if audio_bytes and len(audio_bytes) > 200:
+            return Response(
+                content=audio_bytes,
+                media_type="audio/mpeg",
+                headers={"X-TTS-Provider": "edge-tts"}
+            )
+    except Exception as e:
+        print(f"[TTS Edge Fallback] Falha: {e}")
+
+    raise HTTPException(status_code=503, detail="Serviço de voz neural indisponível no momento.")
 
 @app.post("/api/auth/register")
 def auth_register(req: RegisterRequest, background_tasks: BackgroundTasks):
@@ -277,10 +363,13 @@ def process_voice(req: VoiceRequest):
             "tempo_checagem_minutos": extracted.get("tempo_checagem_minutos", 15)
         }]
 
-    # 2. Persistência de cada item no banco SQLite associado ao usuário
+    # 2. Persistência de cada item no banco (PostgreSQL ou SQLite) associado ao usuário
     active_user = req.usuario_id or "idoso"
     created_items = []
     for it in items_to_create:
+        raw_days = it.get("dias_semana", "")
+        if isinstance(raw_days, list):
+            raw_days = ",".join(str(x) for x in raw_days)
         item_id = add_item(
             titulo=it.get("titulo", clean_text),
             transcricao_original=it.get("transcricao_trecho", clean_text),
@@ -289,7 +378,13 @@ def process_voice(req: VoiceRequest):
             tempo_checagem=it.get("tempo_checagem_minutos", 15),
             usuario_id=active_user,
             data_hora_fim=it.get("data_hora_fim"),
-            tipo_notificacao=it.get("tipo_notificacao", "padrao")
+            tipo_notificacao=it.get("tipo_notificacao", "padrao"),
+            recorrencia=it.get("recorrencia", "nenhuma"),
+            dias_semana=raw_days,
+            intervalo_horas=it.get("intervalo_horas", 0),
+            repeticoes_alarme=it.get("repeticoes_alarme", 5),
+            intervalo_repeticao_min=it.get("intervalo_repeticao_min", 2),
+            doses_restantes=it.get("doses_restantes")
         )
         it_copy = dict(it)
         it_copy["item_id"] = item_id
@@ -304,7 +399,14 @@ def process_voice(req: VoiceRequest):
     }
 
 class RescheduleRequest(BaseModel):
-    data_hora_alvo: str
+    data_hora_alvo: Optional[str] = None
+    recorrencia: Optional[str] = None
+    dias_semana: Optional[str] = None
+    intervalo_horas: Optional[int] = None
+    repeticoes_alarme: Optional[int] = None
+    intervalo_repeticao_min: Optional[int] = None
+    doses_restantes: Optional[int] = -1
+    tipo_notificacao: Optional[str] = None
 
 class BatchDeleteRequest(BaseModel):
     item_ids: list
@@ -321,8 +423,8 @@ def adherence_report(usuario_id: Optional[str] = None):
 
 @app.post("/api/items/{item_id}/status")
 def change_status(item_id: int, req: StatusUpdateRequest):
-    update_item_status(item_id, req.status, req.confirmado_tomado)
-    return {"success": True}
+    next_id = update_item_status(item_id, req.status, req.confirmado_tomado)
+    return {"success": True, "next_item_id": next_id}
 
 @app.delete("/api/items/{item_id}")
 def remove_item(item_id: int):
@@ -331,7 +433,28 @@ def remove_item(item_id: int):
 
 @app.post("/api/items/{item_id}/reschedule")
 def reschedule(item_id: int, req: RescheduleRequest):
-    reschedule_item(item_id, req.data_hora_alvo)
+    if (
+        req.recorrencia is not None
+        or req.dias_semana is not None
+        or req.intervalo_horas is not None
+        or req.repeticoes_alarme is not None
+        or req.intervalo_repeticao_min is not None
+        or req.doses_restantes != -1
+        or req.tipo_notificacao is not None
+    ):
+        update_item_schedule(
+            item_id=item_id,
+            data_hora_alvo=req.data_hora_alvo,
+            recorrencia=req.recorrencia,
+            dias_semana=req.dias_semana,
+            intervalo_horas=req.intervalo_horas,
+            repeticoes_alarme=req.repeticoes_alarme,
+            intervalo_repeticao_min=req.intervalo_repeticao_min,
+            doses_restantes=req.doses_restantes,
+            tipo_notificacao=req.tipo_notificacao
+        )
+    elif req.data_hora_alvo:
+        reschedule_item(item_id, req.data_hora_alvo)
     return {"success": True}
 
 class NotificationUpdateRequest(BaseModel):

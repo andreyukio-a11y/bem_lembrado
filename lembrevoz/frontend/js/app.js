@@ -502,6 +502,26 @@ function initApp() {
     } catch (e) {}
   }
 
+  function syncNativeAndroidAlarms(items) {
+    try {
+      if (window.AndroidBridge && window.AndroidBridge.syncAlarms) {
+        const payload = (items || [])
+          .filter(i => i && i.status !== "concluido" && !i.confirmado_tomado && i.data_hora_alvo && i.tipo_notificacao !== "silencioso")
+          .slice(0, 30)
+          .map(i => ({
+            id: i.id,
+            titulo: i.titulo || "Lembrete",
+            categoria: i.categoria || "tarefa",
+            data_hora_alvo: i.data_hora_alvo,
+            tipo_notificacao: i.tipo_notificacao || "padrao",
+            repeticoes_alarme: i.repeticoes_alarme || 5,
+            intervalo_repeticao_min: i.intervalo_repeticao_min || 2
+          }));
+        window.AndroidBridge.syncAlarms(JSON.stringify(payload));
+      }
+    } catch (e) {}
+  }
+
   function switchActiveProfile(pId) {
     const found = profilesList.find(p => p.id === pId);
     if (!found) return;
@@ -1431,14 +1451,19 @@ function initApp() {
       return;
     }
 
-    // Modo Alarme Contínuo (Medicações e itens urgentes)
+    // Modo Alarme Contínuo (Medicações e itens urgentes com repetições configuráveis)
+    const maxAttempts = Math.max(1, parseInt(item.repeticoes_alarme || ALARM_MAX_ATTEMPTS, 10));
+    const repeatIntervalMs = Math.max(1, parseInt(item.intervalo_repeticao_min || 2, 10)) * 60 * 1000;
     const handle = { timeoutId: null, intervalId: null, attempts: 0 };
     handle.timeoutId = setTimeout(() => {
       triggerAlarmForItem(item, handle);
+      if (maxAttempts <= 1) {
+        return;
+      }
 
       handle.intervalId = setInterval(() => {
         handle.attempts++;
-        if (handle.attempts >= ALARM_MAX_ATTEMPTS) {
+        if (handle.attempts >= maxAttempts) {
           stopAlarm(itemId);
           if (window.soundManager) {
             window.soundManager.notify("Lembrete não confirmado", `Você não confirmou: ${item.titulo}.`);
@@ -1447,7 +1472,7 @@ function initApp() {
           return;
         }
         triggerAlarmForItem(item, handle);
-      }, ALARM_REPEAT_MS);
+      }, repeatIntervalMs);
     }, delay);
 
     alarmHandles[itemId] = handle;
@@ -1644,7 +1669,93 @@ function initApp() {
     renderFeed();
   }
 
-  // 4. Modal de Reagendamento
+  // 4. Modal de Reagendamento, Recorrência e Alarme Nativo
+  let alarmDraft = {
+    recorrencia: "nenhuma",
+    dias: new Set(),
+    intervalo_horas: 8,
+    repeticoes_alarme: 5,
+    intervalo_repeticao_min: 2
+  };
+
+  function syncAlarmModalControls() {
+    document.querySelectorAll("#alarm-freq-group .alarm-pill-btn").forEach(b => {
+      b.classList.toggle("active", b.getAttribute("data-freq") === alarmDraft.recorrencia);
+    });
+    const weekdaysRow = document.getElementById("alarm-weekdays-row");
+    const intervalHoursRow = document.getElementById("alarm-interval-hours-row");
+    if (weekdaysRow) weekdaysRow.style.display = alarmDraft.recorrencia === "semanal" ? "flex" : "none";
+    if (intervalHoursRow) intervalHoursRow.style.display = alarmDraft.recorrencia === "intervalo_horas" ? "flex" : "none";
+
+    document.querySelectorAll("#alarm-weekdays-row .alarm-day-btn").forEach(b => {
+      b.classList.toggle("active", alarmDraft.dias.has(b.getAttribute("data-day")));
+    });
+    document.querySelectorAll("#alarm-interval-hours-row .alarm-pill-btn").forEach(b => {
+      b.classList.toggle("active", parseInt(b.getAttribute("data-hours"), 10) === alarmDraft.intervalo_horas);
+    });
+    document.querySelectorAll("#alarm-repeat-count-group .alarm-pill-btn").forEach(b => {
+      b.classList.toggle("active", parseInt(b.getAttribute("data-rep"), 10) === alarmDraft.repeticoes_alarme);
+    });
+    document.querySelectorAll("#alarm-repeat-min-group .alarm-pill-btn").forEach(b => {
+      b.classList.toggle("active", parseInt(b.getAttribute("data-min"), 10) === alarmDraft.intervalo_repeticao_min);
+    });
+  }
+
+  function openAlarmScheduleModal(item) {
+    if (!item) return;
+    activeRescheduleItemId = item.id;
+    if (rescheduleItemTitle) rescheduleItemTitle.textContent = item.titulo || "Lembrete";
+    if (inputCustomReschedule) {
+      inputCustomReschedule.value = item.data_hora_alvo ? String(item.data_hora_alvo).slice(0, 16) : "";
+    }
+    alarmDraft = {
+      recorrencia: item.recorrencia || "nenhuma",
+      dias: new Set(String(item.dias_semana || "").split(",").map(s => s.trim()).filter(Boolean)),
+      intervalo_horas: parseInt(item.intervalo_horas || 8, 10) || 8,
+      repeticoes_alarme: parseInt(item.repeticoes_alarme || 5, 10) || 5,
+      intervalo_repeticao_min: parseInt(item.intervalo_repeticao_min || 2, 10) || 2
+    };
+    const dosesInput = document.getElementById("input-alarm-doses");
+    if (dosesInput) {
+      dosesInput.value = item.doses_restantes ? String(item.doses_restantes) : "";
+    }
+    syncAlarmModalControls();
+    if (rescheduleModal) rescheduleModal.style.display = "flex";
+  }
+
+  document.querySelectorAll("#alarm-freq-group .alarm-pill-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      alarmDraft.recorrencia = btn.getAttribute("data-freq") || "nenhuma";
+      syncAlarmModalControls();
+    });
+  });
+  document.querySelectorAll("#alarm-weekdays-row .alarm-day-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const d = btn.getAttribute("data-day");
+      if (alarmDraft.dias.has(d)) alarmDraft.dias.delete(d);
+      else alarmDraft.dias.add(d);
+      syncAlarmModalControls();
+    });
+  });
+  document.querySelectorAll("#alarm-interval-hours-row .alarm-pill-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      alarmDraft.intervalo_horas = parseInt(btn.getAttribute("data-hours"), 10) || 8;
+      syncAlarmModalControls();
+    });
+  });
+  document.querySelectorAll("#alarm-repeat-count-group .alarm-pill-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      alarmDraft.repeticoes_alarme = parseInt(btn.getAttribute("data-rep"), 10) || 5;
+      syncAlarmModalControls();
+    });
+  });
+  document.querySelectorAll("#alarm-repeat-min-group .alarm-pill-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      alarmDraft.intervalo_repeticao_min = parseInt(btn.getAttribute("data-min"), 10) || 2;
+      syncAlarmModalControls();
+    });
+  });
+
   if (btnCloseReschedule && rescheduleModal) {
     btnCloseReschedule.addEventListener("click", () => {
       rescheduleModal.style.display = "none";
@@ -1672,11 +1783,12 @@ function initApp() {
         newDate.setHours(14, 0, 0, 0);
       }
 
-      const isoStr = newDate.toISOString().slice(0, 19);
+      const localIso = `${newDate.getFullYear()}-${String(newDate.getMonth() + 1).padStart(2, "0")}-${String(newDate.getDate()).padStart(2, "0")}T${String(newDate.getHours()).padStart(2, "0")}:${String(newDate.getMinutes()).padStart(2, "0")}:00`;
+      if (inputCustomReschedule) inputCustomReschedule.value = localIso.slice(0, 16);
       await fetch(`/api/items/${activeRescheduleItemId}/reschedule`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ data_hora_alvo: isoStr })
+        body: JSON.stringify({ data_hora_alvo: localIso })
       });
 
       rescheduleModal.style.display = "none";
@@ -1686,13 +1798,25 @@ function initApp() {
 
   if (btnConfirmCustomReschedule) {
     btnConfirmCustomReschedule.addEventListener("click", async () => {
-      const val = inputCustomReschedule.value;
-      if (!val || !activeRescheduleItemId) return;
+      if (!activeRescheduleItemId) return;
+      const curItem = allLoadedItems.find(i => String(i.id) === String(activeRescheduleItemId));
+      const rawVal = inputCustomReschedule ? inputCustomReschedule.value : "";
+      const targetDt = rawVal ? (rawVal.length === 16 ? `${rawVal}:00` : rawVal) : (curItem ? curItem.data_hora_alvo : null);
+      const dosesEl = document.getElementById("input-alarm-doses");
+      const dosesVal = dosesEl && dosesEl.value ? parseInt(dosesEl.value, 10) : null;
 
       await fetch(`/api/items/${activeRescheduleItemId}/reschedule`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ data_hora_alvo: val })
+        body: JSON.stringify({
+          data_hora_alvo: targetDt,
+          recorrencia: alarmDraft.recorrencia,
+          dias_semana: Array.from(alarmDraft.dias).sort().join(","),
+          intervalo_horas: alarmDraft.intervalo_horas,
+          repeticoes_alarme: alarmDraft.repeticoes_alarme,
+          intervalo_repeticao_min: alarmDraft.intervalo_repeticao_min,
+          doses_restantes: dosesVal
+        })
       });
 
       rescheduleModal.style.display = "none";
@@ -1909,8 +2033,9 @@ function initApp() {
       renderFeed();
       // Agenda alarmes para todas as medicações pendentes
       scheduleAllAlarms(allLoadedItems);
-      // Atualiza o Widget nativo do Android (se rodando via APK)
+      // Atualiza Widget e Alarmes Nativos no Android (quando rodando via APK)
       syncNativeAndroidWidget();
+      syncNativeAndroidAlarms(allLoadedItems);
     } catch (e) {
       console.error("Erro ao carregar itens:", e);
     }
@@ -2084,6 +2209,21 @@ function initApp() {
       doseHtml = `<span class="card-dose-tag">${item.dose}</span>`;
     }
 
+    let recurrenceHtml = "";
+    const rec = item.recorrencia || "nenhuma";
+    if (rec === "diario") {
+      recurrenceHtml = `<span class="card-recurrence-tag">Todos os dias</span>`;
+    } else if (rec === "semanal") {
+      const nomesDia = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+      const lista = String(item.dias_semana || "").split(",").map(s => s.trim()).filter(s => s !== "" && nomesDia[Number(s)]).map(s => nomesDia[Number(s)]);
+      recurrenceHtml = `<span class="card-recurrence-tag">${lista.length ? lista.join(", ") : "Semanal"}</span>`;
+    } else if (rec === "intervalo_horas") {
+      recurrenceHtml = `<span class="card-recurrence-tag">A cada ${item.intervalo_horas || 8}h</span>`;
+    }
+    if (item.repeticoes_alarme && item.repeticoes_alarme !== 5 && (item.tipo_notificacao === "alarme" || item.categoria === "medicacao")) {
+      recurrenceHtml += `<span class="card-recurrence-tag">${item.repeticoes_alarme}x alarme</span>`;
+    }
+
     // Badge do modo de alerta / notificação com ícone SVG
     let notifType = item.tipo_notificacao || (item.categoria === 'medicacao' ? 'alarme' : (item.categoria === 'compromisso' ? 'notificacao' : 'silencioso'));
     let notifIcon = ICONS.eye;
@@ -2140,6 +2280,7 @@ function initApp() {
 
         <div class="card-meta-row">
           ${scheduleInfoHtml}
+          ${recurrenceHtml}
           ${doseHtml}
         </div>
 
@@ -2205,13 +2346,18 @@ function initApp() {
       });
     });
 
-    // Ação: Reagendar
+    // Ação: Reagendar / Configurar Alarme
     document.querySelectorAll(".btn-reschedule").forEach(btn => {
       btn.addEventListener("click", (e) => {
-        activeRescheduleItemId = e.currentTarget.getAttribute("data-id");
-        const title = e.currentTarget.getAttribute("data-title");
-        if (rescheduleItemTitle) rescheduleItemTitle.textContent = title;
-        if (rescheduleModal) rescheduleModal.style.display = "flex";
+        const targetId = e.currentTarget.getAttribute("data-id");
+        const found = allLoadedItems.find(i => String(i.id) === String(targetId));
+        if (found) {
+          openAlarmScheduleModal(found);
+        } else {
+          activeRescheduleItemId = targetId;
+          if (rescheduleItemTitle) rescheduleItemTitle.textContent = e.currentTarget.getAttribute("data-title") || "";
+          if (rescheduleModal) rescheduleModal.style.display = "flex";
+        }
       });
     });
 
@@ -2548,6 +2694,12 @@ function initApp() {
         { val: "smirk", label: "Sorriso de Canto" },
         { val: "joy_closed", label: "Olhos Felizes" }
       ], "expression", "face");
+      html += _thumbGrid("Marcas de expressão e detalhes", [
+        { val: "none", label: "Sem marcas" },
+        { val: "lines_soft", label: "Marcas leves" },
+        { val: "lines_mature", label: "Marcas suaves + testa" },
+        { val: "freckles", label: "Sardinhas" }
+      ], "faceDetails", "face");
     } else if (activeAvatarTab === "hair") {
       html += _swatchRow("Cor do cabelo", AVATAR_HAIR_COLORS, draftAvatarConfig.hairColor, "hairColor");
       html += _thumbGrid("Cabelo", [
