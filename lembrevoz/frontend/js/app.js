@@ -25,6 +25,7 @@ function initApp() {
   // Elementos da Interface
   const micBtn = document.getElementById("mic-btn");
   const micWrapper = document.getElementById("mic-wrapper");
+  const btnCancelVoice = document.getElementById("btn-cancel-voice");
   const voiceStatus = document.getElementById("voice-status");
   const liveTranscription = document.getElementById("live-transcription");
   const cardsList = document.getElementById("cards-list");
@@ -1637,7 +1638,14 @@ function initApp() {
   if (btnBatchDelete) {
     btnBatchDelete.addEventListener("click", async () => {
       if (selectedItemIds.size === 0) return;
-      if (confirm(`Deseja apagar os ${selectedItemIds.size} lembretes selecionados?`)) {
+      const hasRecurring = Array.from(selectedItemIds).some(id => {
+        const it = allLoadedItems.find(x => String(x.id) === String(id));
+        return it && it.recorrencia && it.recorrencia !== "nenhuma";
+      });
+      const msg = hasRecurring
+        ? `Atenção: há lembrete(s) recorrente(s) na seleção programados para repetir automaticamente.\nApagar encerrará os próximos ciclos.\n\nDeseja apagar os ${selectedItemIds.size} selecionados?`
+        : `Deseja apagar os ${selectedItemIds.size} lembretes selecionados?`;
+      if (confirm(msg)) {
         try {
           await fetch("/api/items/batch-delete", {
             method: "POST",
@@ -1911,6 +1919,7 @@ function initApp() {
       onStart: () => {
         if (micWrapper) micWrapper.classList.add("recording");
         if (micBtn) micBtn.innerHTML = ICONS.stop;
+        if (btnCancelVoice) btnCancelVoice.style.display = "inline-flex";
         if (voiceStatus) voiceStatus.textContent = "Ouvindo... Toque novamente para concluir";
         if (liveTranscription) liveTranscription.textContent = "";
         if (window.soundManager) window.soundManager.requestNotificationPermission();
@@ -1918,9 +1927,24 @@ function initApp() {
       onProgress: (text) => {
         if (liveTranscription) liveTranscription.textContent = `"${text}"`;
       },
+      onCancel: () => {
+        if (micWrapper) micWrapper.classList.remove("recording");
+        if (micBtn) micBtn.innerHTML = ICONS.mic;
+        if (btnCancelVoice) btnCancelVoice.style.display = "none";
+        if (liveTranscription) liveTranscription.textContent = "";
+        if (voiceStatus) {
+          voiceStatus.textContent = "Gravação cancelada. Toque no microfone para gravar novamente.";
+          setTimeout(() => {
+            if (!voice || !voice.isRecording) {
+              voiceStatus.textContent = "Toque no microfone para falar";
+            }
+          }, 3200);
+        }
+      },
       onComplete: (finalText) => {
         if (micWrapper) micWrapper.classList.remove("recording");
         if (micBtn) micBtn.innerHTML = ICONS.mic;
+        if (btnCancelVoice) btnCancelVoice.style.display = "none";
 
         if (finalText && finalText.trim()) {
           processSpokenText(finalText.trim());
@@ -1936,6 +1960,7 @@ function initApp() {
       onError: (err) => {
         if (micWrapper) micWrapper.classList.remove("recording");
         if (micBtn) micBtn.innerHTML = ICONS.mic;
+        if (btnCancelVoice) btnCancelVoice.style.display = "none";
         if (voiceStatus) {
           if (err === "not-allowed" || err === "permission-denied") {
             voiceStatus.textContent = "Microfone bloqueado. Permita o microfone no topo do navegador (ícone de cadeado).";
@@ -1957,6 +1982,14 @@ function initApp() {
       }
     });
   } catch (err) {}
+
+  if (btnCancelVoice) {
+    btnCancelVoice.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (voice) voice.cancel();
+    });
+  }
 
   if (voice && !voice.isSupported && voiceStatus) {
     voiceStatus.textContent = "Navegador sem suporte a voz. Toque no botão 'Digitar texto' abaixo.";
@@ -2298,7 +2331,7 @@ function initApp() {
           <div></div>
           <div class="card-actions">
             ${item.status !== 'concluido' ? `<button class="btn-action btn-complete" data-id="${item.id}" title="Marcar como Concluído">${ICONS.check} Concluir</button>` : ''}
-            <button class="btn-action btn-reschedule" data-id="${item.id}" data-title="${item.titulo}" title="Reagendar">${ICONS.reschedule} Reagendar</button>
+            <button class="btn-action btn-reschedule" data-id="${item.id}" data-title="${item.titulo}" title="Configurar Horário, Repetição e Alarme">${ICONS.reschedule} Horário / Repetir</button>
             <button class="btn-action btn-pin ${isPinnedClass}" data-id="${item.id}" title="Fixar no Topo">${ICONS.pin}</button>
             ${appSettings.trashEnabled ? `<button class="btn-action btn-delete" data-id="${item.id}" title="Excluir">${ICONS.trash}</button>` : ''}
           </div>
@@ -2307,6 +2340,27 @@ function initApp() {
     `;
 
     return swipeContainer;
+  }
+
+  function formatRecurrenceLabel(item) {
+    if (!item || !item.recorrencia || item.recorrencia === "nenhuma") return "";
+    if (item.recorrencia === "diario") return "todos os dias";
+    if (item.recorrencia === "intervalo_horas") return `a cada ${item.intervalo_horas || 8} horas`;
+    if (item.recorrencia === "semanal") {
+      const nomes = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+      const dias = String(item.dias_semana || "").split(",").map(s => s.trim()).filter(s => s !== "" && nomes[Number(s)]).map(s => nomes[Number(s)]);
+      return dias.length ? `semanalmente (${dias.join(", ")})` : "semanalmente";
+    }
+    return "recorrente";
+  }
+
+  function confirmDeleteItem(itemId) {
+    const item = allLoadedItems.find(x => String(x.id) === String(itemId));
+    if (item && item.recorrencia && item.recorrencia !== "nenhuma") {
+      const freqLabel = formatRecurrenceLabel(item);
+      return confirm(`Este lembrete ("${item.titulo}") está programado para repetir ${freqLabel}.\n\nSe você excluir, ele deixará de gerar os próximos ciclos. Tem certeza que deseja apagar?`);
+    }
+    return confirm("Deseja apagar este lembrete?");
   }
 
   // 9. Interações dos Cartões (Swipe, Checkbox, Botões)
@@ -2370,11 +2424,11 @@ function initApp() {
       });
     });
 
-    // Ação: Excluir Clássica
+    // Ação: Excluir Clássica (com aviso extra se for recorrente)
     document.querySelectorAll(".btn-delete").forEach(btn => {
       btn.addEventListener("click", async (e) => {
         const id = e.currentTarget.getAttribute("data-id");
-        if (confirm("Deseja apagar este lembrete?")) {
+        if (confirmDeleteItem(id)) {
           await fetch(`/api/items/${id}`, { method: "DELETE" });
           loadItems();
         }
@@ -2450,7 +2504,16 @@ function initApp() {
 
       if (progress >= 1) {
         if (currentX > 0) {
-          // Deslizou para a DIREITA -> Excluir
+          // Deslizou para a DIREITA -> Excluir (confirma se for recorrente)
+          const item = allLoadedItems.find(x => String(x.id) === String(id));
+          const isRecurring = item && item.recorrencia && item.recorrencia !== "nenhuma";
+          if (isRecurring && !confirmDeleteItem(id)) {
+            card.style.transform = "translateX(0px)";
+            card.style.opacity = "1";
+            if (bg) bg.style.background = "";
+            currentX = 0;
+            return;
+          }
           card.style.transform = "translateX(120%)";
           card.style.opacity = "0";
           setTimeout(async () => {

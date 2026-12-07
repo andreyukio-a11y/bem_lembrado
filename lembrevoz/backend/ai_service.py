@@ -382,6 +382,7 @@ def _rule_based_single_extraction(transcription: str, current_time: datetime) ->
     # 2. Resolução de Data Alvo
     target_date = None
     has_explicit_date = False
+    matched_days_ahead = []
 
     # 'daqui a X dias' ou 'em X dias'
     dias_rel_match = re.search(r'(?:daqui\s+a|em)\s+(\d+)\s+dias?', text_norm)
@@ -398,19 +399,21 @@ def _rule_based_single_extraction(transcription: str, current_time: datetime) ->
         target_date = current_time.date()
         has_explicit_date = True
     else:
-        # Dias da semana: segunda a domingo
+        # Dias da semana (singular ou plural): escolhe o dia mais próximo à frente
         dias_semana = {
             'segunda': 0, 'terca': 1, 'quarta': 2,
             'quinta': 3, 'sexta': 4, 'sabado': 5, 'domingo': 6
         }
+        is_recurring_phrase = bool(re.search(r'\b(?:tod[oa]s?\s+[ao]s?|toda|sempre)\b', text_norm))
         for dia_nome, dia_num in dias_semana.items():
-            if re.search(r'\b' + dia_nome + r'(?:-feira)?\b', text_norm):
+            if re.search(r'\b' + dia_nome + r's?(?:-feira)?\b', text_norm):
                 days_ahead = (dia_num - current_time.weekday()) % 7
-                if days_ahead == 0:
+                if days_ahead == 0 and not is_recurring_phrase:
                     days_ahead = 7
-                target_date = current_time.date() + timedelta(days=days_ahead)
-                has_explicit_date = True
-                break
+                matched_days_ahead.append(days_ahead)
+        if matched_days_ahead:
+            target_date = current_time.date() + timedelta(days=min(matched_days_ahead))
+            has_explicit_date = True
 
     # 3. Resolução de Intervalos em Minutos e Horas
     rec_type, rec_days, rec_hours, doses_restantes = _detect_recurrence(text_norm)
@@ -516,8 +519,12 @@ def _rule_based_single_extraction(transcription: str, current_time: datetime) ->
 
     if hour is not None:
         candidate_dt = datetime(target_date.year, target_date.month, target_date.day, hour, minute)
-        if not has_explicit_date and candidate_dt < current_time:
-            candidate_dt += timedelta(days=1)
+        if candidate_dt < current_time:
+            if not has_explicit_date:
+                candidate_dt += timedelta(days=1)
+            elif matched_days_ahead and 0 in matched_days_ahead:
+                next_offset = min(d if d > 0 else 7 for d in matched_days_ahead)
+                candidate_dt = datetime(current_time.year, current_time.month, current_time.day, hour, minute) + timedelta(days=next_offset)
         target_dt = candidate_dt
     else:
         # Se foi informado dia mas não hora, agenda para 09:00 daquele dia
@@ -563,13 +570,13 @@ def _detect_recurrence(text_norm: str) -> tuple:
         return ("semanal", "1,2,3,4,5", 0, doses_restantes)
 
     dia_map = [
-        (r'\bdomingo\b', "0"),
-        (r'\bsegunda(?:-feira)?\b', "1"),
-        (r'\bterca(?:-feira)?\b', "2"),
-        (r'\bquarta(?:-feira)?\b', "3"),
-        (r'\bquinta(?:-feira)?\b', "4"),
-        (r'\bsexta(?:-feira)?\b', "5"),
-        (r'\bsabado\b', "6"),
+        (r'\bdomingos?\b', "0"),
+        (r'\bsegundas?(?:-feira)?\b', "1"),
+        (r'\btercas?(?:-feira)?\b', "2"),
+        (r'\bquartas?(?:-feira)?\b', "3"),
+        (r'\bquintas?(?:-feira)?\b', "4"),
+        (r'\bsextas?(?:-feira)?\b', "5"),
+        (r'\bsabados?\b', "6"),
     ]
     matched_days = [idx for pat, idx in dia_map if re.search(pat, text_norm)]
     if matched_days and (len(matched_days) > 1 or re.search(r'\b(?:tod[oa]s?\s+[ao]s?|toda|sempre)\b', text_norm)):
@@ -692,7 +699,11 @@ def clean_concise_title(transcription: str, categoria: str = "tarefa") -> str:
         r'\b(?:a|a meia|meia)[\s-]noite\b',
         r'\b(?:[aàá]s?\s*)?(?:\d{1,2}|uma|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|onze|doze)(?:[:h]\d{2})?(?:\s*(?:h|horas?|hrs?))?(?:\s*e\s*(?:meia|\d{1,2}))?(?:\s*(?:da\s+tarde|da\s+noite|da\s+manh[aã]|da\s+madrugada|a\s+noite|a\s+tarde|de\s+tarde|de\s+noite|de\s+manh[aã]|pela\s+manh[aã]|pela\s+tarde|pela\s+noite))?\b',
         r'\b(?:de|pela|na|a|da)?\s*(?:manh[aã]|tarde|noite|madrugada)\b',
-        r'\b(?:(?:da|do|na|no|nesta|neste)\s+)?(?:pr[oó]xim[ao]\s+)?(?:segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo)(?:-feira)?\b',
+        r'\b(?:(?:da|do|na|no|nesta|neste|toda|todo|todas|todos)\s+)?(?:(?:as|os)\s+)?(?:pr[oó]xim[ao]s?\s+)?(?:segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo)s?(?:-feira)?\b',
+        r'\b(?:todos?\s+os\s+dias|todo\s+dia|todo\s+o\s+dia|diariamente|toda\s+semana|semanalmente|sempre|fins?\s+de\s+semana|dias?\s+[uú]teis?)\b',
+        r'\b(?:de|a\s+cada|cada)\s+\d{1,2}\s*(?:em\s+\d{1,2}\s*)?horas?\b',
+        r'\b(?:por|durante)\s+\d+\s+dias?\b',
+        r'\b\d+\s+vezes\b',
         r'\b(?:das|de)\s*(?:\d{1,2}|uma|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|onze|doze)(?:[h:]\d{2})?\s*(?:[aàá]s?|at[eé]|at[eé]\s+[aàá]s?|a)\s*(?:\d{1,2}|uma|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|onze|doze)(?:[h:]\d{2})?\b',
         r'\bdaqui\s+a\s+\d+\s*(?:minutos?|horas?|dias?)\b',
         r'\bem\s+\d+\s*(?:minutos?|horas?|dias?)\b',

@@ -2389,5 +2389,29 @@ body.modo-simplificado .btn-simplified-confirm:active {
   font-weight: 700;
 }
 
+.btn-cancel-voice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px auto 2px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1.5px solid #ef4444;
+  background: rgba(239, 68, 68, 0.1);
+  color: #dc2626;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.btn-cancel-voice:hover {
+  background: rgba(239, 68, 68, 0.18);
+}
+
+.btn-cancel-voice:active {
+  transform: scale(0.96);
+}
+
 
 

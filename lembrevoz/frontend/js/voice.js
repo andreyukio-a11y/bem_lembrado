@@ -6,12 +6,14 @@ class VoiceController {
   constructor(options = {}) {
     this.recognition = null;
     this.isRecording = false;
+    this.isCancelled = false;
     this.accumulatedTranscript = "";
     this.silenceTimer = null;
     
     this.onStart = options.onStart || (() => {});
     this.onProgress = options.onProgress || (() => {});
     this.onComplete = options.onComplete || (() => {});
+    this.onCancel = options.onCancel || (() => {});
     this.onError = options.onError || (() => {});
 
     this.initRecognition();
@@ -38,6 +40,7 @@ class VoiceController {
 
       this.recognition.onstart = () => {
         this.isRecording = true;
+        this.isCancelled = false;
         this.accumulatedTranscript = "";
         this.onStart();
       };
@@ -88,6 +91,13 @@ class VoiceController {
 
       this.recognition.onend = () => {
         clearTimeout(this.silenceTimer);
+        if (this.isCancelled) {
+          this.isCancelled = false;
+          this.isRecording = false;
+          this.accumulatedTranscript = "";
+          this.onCancel();
+          return;
+        }
         const textToSend = this.accumulatedTranscript.trim();
         const wasRecording = this.isRecording;
         this.isRecording = false;
@@ -126,6 +136,29 @@ class VoiceController {
       this.recognition.stop();
     } catch (e) {
       console.warn("Erro ao parar reconhecimento:", e);
+    }
+  }
+
+  cancel() {
+    clearTimeout(this.silenceTimer);
+    this.isCancelled = true;
+    this.accumulatedTranscript = "";
+    if (!this.recognition || !this.isRecording) {
+      this.isCancelled = false;
+      this.isRecording = false;
+      this.onCancel();
+      return;
+    }
+    try {
+      if (typeof this.recognition.abort === "function") {
+        this.recognition.abort();
+      } else {
+        this.recognition.stop();
+      }
+    } catch (e) {
+      this.isCancelled = false;
+      this.isRecording = false;
+      this.onCancel();
     }
   }
 
