@@ -62,54 +62,15 @@
   }
 
   /**
-   * Mascote Oficial do Bem Lembrado: Elefantinho Minimalista ("Lembrinho")
-   * Apenas tromba amigável (sem boca duplicada), sem pontos soltos.
+   * Mascote Oficial do Bem Lembrado: Elefantinho ("Lembrinho")
+   * Renderiza a arte oficial transparente do mascote conforme o contexto ("happy" | "celebrate" | "checklist").
    */
   function renderMascot(mood = "happy", size = 56) {
-    const isHappy = mood === "happy";
-    const eyes = isHappy
-      ? `
-        <path d="M36 45 Q40 40 44 45" fill="none" stroke="#0f172a" stroke-width="3.2" stroke-linecap="round"/>
-        <path d="M56 45 Q60 40 64 45" fill="none" stroke="#0f172a" stroke-width="3.2" stroke-linecap="round"/>
-      `
-      : `
-        <circle cx="40" cy="44" r="4.8" fill="#ffffff"/>
-        <circle cx="60" cy="44" r="4.8" fill="#ffffff"/>
-        <circle cx="40.5" cy="44.2" r="3" fill="#0f172a"/>
-        <circle cx="60.5" cy="44.2" r="3" fill="#0f172a"/>
-        <circle cx="41.7" cy="42.8" r="1.1" fill="#ffffff"/>
-        <circle cx="61.7" cy="42.8" r="1.1" fill="#ffffff"/>
-      `;
+    let src = "assets/mascot-happy.png?v=20261208";
+    if (mood === "celebrate") src = "assets/mascot-celebrate.png?v=20261208";
+    else if (mood === "checklist") src = "assets/mascot-checklist.png?v=20261208";
 
-    return `
-      <svg viewBox="0 0 100 100" width="${size}" height="${size}" xmlns="http://www.w3.org/2000/svg" aria-label="Mascote Elefante Bem Lembrado">
-        <!-- Orelhas grandes e arredondadas -->
-        <ellipse cx="22" cy="48" rx="16" ry="21" fill="#0284c7"/>
-        <ellipse cx="78" cy="48" rx="16" ry="21" fill="#0284c7"/>
-        <ellipse cx="23" cy="49" rx="9.5" ry="13.5" fill="#bae6fd"/>
-        <ellipse cx="77" cy="49" rx="9.5" ry="13.5" fill="#bae6fd"/>
-
-        <!-- Corpinho arredondado -->
-        <path d="M27 88 C27 68 73 68 73 88 C73 94 27 94 27 88 Z" fill="#0ea5e9"/>
-        <ellipse cx="50" cy="84" rx="12" ry="7" fill="#bae6fd" opacity="0.55"/>
-
-        <!-- Cabeça principal -->
-        <circle cx="50" cy="47" r="26" fill="#38bdf8"/>
-        <!-- Topinho suave da cabeça -->
-        <path d="M45 21 Q50 15 54 22" fill="none" stroke="#0284c7" stroke-width="3" stroke-linecap="round"/>
-
-        <!-- Bochechas coradas suaves -->
-        <ellipse cx="33" cy="52" rx="4.5" ry="2.8" fill="#fda4af" opacity="0.75"/>
-        <ellipse cx="67" cy="52" rx="4.5" ry="2.8" fill="#fda4af" opacity="0.75"/>
-
-        <!-- Olhos -->
-        ${eyes}
-
-        <!-- Somente a tromba curvada para cima (limpa e amigável) -->
-        <path d="M46 51 C46 67, 58 70, 66 60 C69 56, 65 51, 61 55" fill="none" stroke="#0ea5e9" stroke-width="9" stroke-linecap="round"/>
-        <path d="M46 51 C46 67, 58 70, 66 60 C69 56, 65 51, 61 55" fill="none" stroke="#7dd3fc" stroke-width="4.5" stroke-linecap="round" opacity="0.6"/>
-      </svg>
-    `.trim();
+    return `<img src="${src}" width="${size}" height="${size}" alt="Mascote Elefante Bem Lembrado" style="width:${size}px;height:${size}px;object-fit:contain;display:block;pointer-events:none;user-select:none;" />`;
   }
 
   /**

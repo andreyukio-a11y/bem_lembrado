@@ -412,7 +412,208 @@ function initApp() {
     }
 
     if (typeof renderUserAvatars === "function") {
-      renderUserAvatars();
+      // 11. Calendário Geral de Lembretes (Botão lateral retrátil)
+  const btnOpenCalendar = document.getElementById("btn-open-calendar");
+  const calendarModal = document.getElementById("calendar-modal");
+  const btnCloseCalendar = document.getElementById("btn-close-calendar");
+  const btnCalPrev = document.getElementById("btn-cal-prev");
+  const btnCalNext = document.getElementById("btn-cal-next");
+  const btnCalToday = document.getElementById("btn-cal-today");
+  const calMonthLabel = document.getElementById("cal-month-label");
+  const calDaysGrid = document.getElementById("cal-days-grid");
+  const calDayDetails = document.getElementById("cal-day-details");
+
+  const nowCal = new Date();
+  let calYear = nowCal.getFullYear();
+  let calMonth = nowCal.getMonth();
+  let calSelectedKey = `${calYear}-${String(calMonth + 1).padStart(2, "0")}-${String(nowCal.getDate()).padStart(2, "0")}`;
+
+  function getDateKey(d) {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
+  function getItemsForCalendarDate(dateObj) {
+    const key = getDateKey(dateObj);
+    const wday = dateObj.getDay(); // 0=Dom..6=Sab
+    const dayStart = new Date(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate());
+    const matches = [];
+    const seenExact = new Set();
+
+    // 1. Itens com data exata nesse dia
+    allLoadedItems.forEach(item => {
+      if (!item.data_hora_alvo) return;
+      const dtKey = String(item.data_hora_alvo).slice(0, 10);
+      if (dtKey === key) {
+        matches.push({ item, projected: false });
+        seenExact.add(item.id);
+      }
+    });
+
+    // 2. Projeção futura para itens pendentes recorrentes (diário / semanal / intervalo_horas)
+    allLoadedItems.forEach(item => {
+      if (seenExact.has(item.id)) return;
+      if (item.status === "concluido" || !item.data_hora_alvo) return;
+      const rec = item.recorrencia || "nenhuma";
+      if (rec === "nenhuma") return;
+
+      const baseDate = new Date(item.data_hora_alvo);
+      if (isNaN(baseDate.getTime())) return;
+      const baseDay = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate());
+      if (dayStart <= baseDay) return;
+
+      const diffDays = Math.round((dayStart - baseDay) / (24 * 60 * 60 * 1000));
+      if (item.doses_restantes && diffDays >= Number(item.doses_restantes)) return;
+
+      if (rec === "diario" || rec === "intervalo_horas") {
+        matches.push({ item, projected: true });
+      } else if (rec === "semanal") {
+        const days = String(item.dias_semana || "").split(",").map(s => s.trim()).filter(s => s !== "");
+        if (days.includes(String(wday))) {
+          matches.push({ item, projected: true });
+        }
+      }
+    });
+
+    return matches.sort((a, b) => {
+      const ha = String(a.item.data_hora_alvo || "").slice(11, 16);
+      const hb = String(b.item.data_hora_alvo || "").slice(11, 16);
+      return ha.localeCompare(hb);
+    });
+  }
+
+  function renderCalendarDayDetails() {
+    if (!calDayDetails) return;
+    const parts = calSelectedKey.split("-").map(Number);
+    const selDate = new Date(parts[0], parts[1] - 1, parts[2]);
+    const list = getItemsForCalendarDate(selDate);
+    const formatted = selDate.toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" });
+
+    if (!list.length) {
+      calDayDetails.innerHTML = `
+        <div class="cal-day-details-title">Lembretes em ${formatted}</div>
+        <p style="font-size: 0.84rem; color: var(--text-secondary); margin: 4px 0;">Nenhum lembrete agendado para esta data.</p>
+      `;
+      return;
+    }
+
+    const rowsHtml = list.map(({ item, projected }) => {
+      const time = item.data_hora_alvo ? String(item.data_hora_alvo).slice(11, 16) : "--:--";
+      const recText = formatRecurrenceLabel(item);
+      const statusText = item.status === "concluido" ? "Concluído" : (projected ? "Ciclo previsto" : "Agendado");
+      return `
+        <div class="cal-item-row">
+          <div class="cal-item-info">
+            <strong>${item.titulo}</strong>
+            <small>${time} · ${statusText}${recText ? ` · ${recText}` : ""}</small>
+          </div>
+          <button type="button" class="cal-item-btn" data-cal-id="${item.id}">Analisar</button>
+        </div>
+      `;
+    }).join("");
+
+    calDayDetails.innerHTML = `<div class="cal-day-details-title">Lembretes em ${formatted} (${list.length})</div>${rowsHtml}`;
+    calDayDetails.querySelectorAll("[data-cal-id]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const id = btn.getAttribute("data-cal-id");
+        const found = allLoadedItems.find(x => String(x.id) === String(id));
+        if (found) {
+          if (calendarModal) calendarModal.style.display = "none";
+          openAlarmScheduleModal(found);
+        }
+      });
+    });
+  }
+
+  function renderCalendarModal() {
+    if (!calDaysGrid || !calMonthLabel) return;
+    const monthNames = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
+    calMonthLabel.textContent = `${monthNames[calMonth]} ${calYear}`;
+
+    const firstDay = new Date(calYear, calMonth, 1).getDay();
+    const totalDays = new Date(calYear, calMonth + 1, 0).getDate();
+    const todayKey = getDateKey(new Date());
+
+    let html = "";
+    for (let i = 0; i < firstDay; i++) {
+      html += `<div class="cal-day-cell empty"></div>`;
+    }
+
+    for (let day = 1; day <= totalDays; day++) {
+      const curDate = new Date(calYear, calMonth, day);
+      const key = getDateKey(curDate);
+      const dayItems = getItemsForCalendarDate(curDate);
+
+      const hasMed = dayItems.some(x => x.item.categoria === "medicacao");
+      const hasComp = dayItems.some(x => x.item.categoria === "compromisso");
+      const hasTask = dayItems.some(x => x.item.categoria !== "medicacao" && x.item.categoria !== "compromisso");
+
+      const dotsHtml = `
+        ${hasMed ? '<i class="cal-dot med"></i>' : ''}
+        ${hasComp ? '<i class="cal-dot comp"></i>' : ''}
+        ${hasTask ? '<i class="cal-dot task"></i>' : ''}
+      `;
+
+      const cls = [
+        "cal-day-cell",
+        key === todayKey ? "today" : "",
+        key === calSelectedKey ? "selected" : ""
+      ].filter(Boolean).join(" ");
+
+      html += `
+        <button type="button" class="${cls}" data-cal-date="${key}">
+          <span class="cal-day-num">${day}</span>
+          <span class="cal-dots">${dotsHtml}</span>
+        </button>
+      `;
+    }
+
+    calDaysGrid.innerHTML = html;
+    calDaysGrid.querySelectorAll("[data-cal-date]").forEach(cell => {
+      cell.addEventListener("click", () => {
+        calSelectedKey = cell.getAttribute("data-cal-date");
+        renderCalendarModal();
+      });
+    });
+
+    renderCalendarDayDetails();
+  }
+
+  if (btnOpenCalendar && calendarModal) {
+    btnOpenCalendar.addEventListener("click", () => {
+      renderCalendarModal();
+      calendarModal.style.display = "flex";
+    });
+  }
+  if (btnCloseCalendar && calendarModal) {
+    btnCloseCalendar.addEventListener("click", () => {
+      calendarModal.style.display = "none";
+    });
+  }
+  if (btnCalPrev) {
+    btnCalPrev.addEventListener("click", () => {
+      calMonth--;
+      if (calMonth < 0) { calMonth = 11; calYear--; }
+      renderCalendarModal();
+    });
+  }
+  if (btnCalNext) {
+    btnCalNext.addEventListener("click", () => {
+      calMonth++;
+      if (calMonth > 11) { calMonth = 0; calYear++; }
+      renderCalendarModal();
+    });
+  }
+  if (btnCalToday) {
+    btnCalToday.addEventListener("click", () => {
+      const t = new Date();
+      calYear = t.getFullYear();
+      calMonth = t.getMonth();
+      calSelectedKey = getDateKey(t);
+      renderCalendarModal();
+    });
+  }
+
+  renderUserAvatars();
     }
   }
   applySettings();
@@ -2673,7 +2874,7 @@ function initApp() {
       settingsAvatarPreview.innerHTML = window.BemLembradoAvatars.renderSvg(cfg, null, 44);
     }
     if (onboardingMascotWrap && window.BemLembradoAvatars.renderMascot) {
-      onboardingMascotWrap.innerHTML = window.BemLembradoAvatars.renderMascot("happy", 82);
+      onboardingMascotWrap.innerHTML = window.BemLembradoAvatars.renderMascot("happy", 94);
     }
   }
 
@@ -2685,7 +2886,7 @@ function initApp() {
     const sub = document.getElementById("celebration-sub");
     if (!toast || !wrap) return;
     // Mascote Elefante fixo comemora com o usuário (como a corujinha do Duolingo)
-    wrap.innerHTML = window.BemLembradoAvatars.renderMascot("happy", 50);
+    wrap.innerHTML = window.BemLembradoAvatars.renderMascot("celebrate", 54);
     if (sub) sub.textContent = subText;
     toast.style.display = "flex";
     if (celebrationTimer) clearTimeout(celebrationTimer);
@@ -2865,9 +3066,411 @@ function initApp() {
     btnSaveAvatar.addEventListener("click", () => {
       activeProfile.avatarConfig = { ...draftAvatarConfig };
       saveStoredProfiles(profilesList);
-      renderUserAvatars();
+      // 11. Calendário Geral de Lembretes (Botão lateral retrátil)
+  const btnOpenCalendar = document.getElementById("btn-open-calendar");
+  const calendarModal = document.getElementById("calendar-modal");
+  const btnCloseCalendar = document.getElementById("btn-close-calendar");
+  const btnCalPrev = document.getElementById("btn-cal-prev");
+  const btnCalNext = document.getElementById("btn-cal-next");
+  const btnCalToday = document.getElementById("btn-cal-today");
+  const calMonthLabel = document.getElementById("cal-month-label");
+  const calDaysGrid = document.getElementById("cal-days-grid");
+  const calDayDetails = document.getElementById("cal-day-details");
+
+  const nowCal = new Date();
+  let calYear = nowCal.getFullYear();
+  let calMonth = nowCal.getMonth();
+  let calSelectedKey = `${calYear}-${String(calMonth + 1).padStart(2, "0")}-${String(nowCal.getDate()).padStart(2, "0")}`;
+
+  function getDateKey(d) {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
+  function getItemsForCalendarDate(dateObj) {
+    const key = getDateKey(dateObj);
+    const wday = dateObj.getDay(); // 0=Dom..6=Sab
+    const dayStart = new Date(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate());
+    const matches = [];
+    const seenExact = new Set();
+
+    // 1. Itens com data exata nesse dia
+    allLoadedItems.forEach(item => {
+      if (!item.data_hora_alvo) return;
+      const dtKey = String(item.data_hora_alvo).slice(0, 10);
+      if (dtKey === key) {
+        matches.push({ item, projected: false });
+        seenExact.add(item.id);
+      }
+    });
+
+    // 2. Projeção futura para itens pendentes recorrentes (diário / semanal / intervalo_horas)
+    allLoadedItems.forEach(item => {
+      if (seenExact.has(item.id)) return;
+      if (item.status === "concluido" || !item.data_hora_alvo) return;
+      const rec = item.recorrencia || "nenhuma";
+      if (rec === "nenhuma") return;
+
+      const baseDate = new Date(item.data_hora_alvo);
+      if (isNaN(baseDate.getTime())) return;
+      const baseDay = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate());
+      if (dayStart <= baseDay) return;
+
+      const diffDays = Math.round((dayStart - baseDay) / (24 * 60 * 60 * 1000));
+      if (item.doses_restantes && diffDays >= Number(item.doses_restantes)) return;
+
+      if (rec === "diario" || rec === "intervalo_horas") {
+        matches.push({ item, projected: true });
+      } else if (rec === "semanal") {
+        const days = String(item.dias_semana || "").split(",").map(s => s.trim()).filter(s => s !== "");
+        if (days.includes(String(wday))) {
+          matches.push({ item, projected: true });
+        }
+      }
+    });
+
+    return matches.sort((a, b) => {
+      const ha = String(a.item.data_hora_alvo || "").slice(11, 16);
+      const hb = String(b.item.data_hora_alvo || "").slice(11, 16);
+      return ha.localeCompare(hb);
+    });
+  }
+
+  function renderCalendarDayDetails() {
+    if (!calDayDetails) return;
+    const parts = calSelectedKey.split("-").map(Number);
+    const selDate = new Date(parts[0], parts[1] - 1, parts[2]);
+    const list = getItemsForCalendarDate(selDate);
+    const formatted = selDate.toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" });
+
+    if (!list.length) {
+      calDayDetails.innerHTML = `
+        <div class="cal-day-details-title">Lembretes em ${formatted}</div>
+        <p style="font-size: 0.84rem; color: var(--text-secondary); margin: 4px 0;">Nenhum lembrete agendado para esta data.</p>
+      `;
+      return;
+    }
+
+    const rowsHtml = list.map(({ item, projected }) => {
+      const time = item.data_hora_alvo ? String(item.data_hora_alvo).slice(11, 16) : "--:--";
+      const recText = formatRecurrenceLabel(item);
+      const statusText = item.status === "concluido" ? "Concluído" : (projected ? "Ciclo previsto" : "Agendado");
+      return `
+        <div class="cal-item-row">
+          <div class="cal-item-info">
+            <strong>${item.titulo}</strong>
+            <small>${time} · ${statusText}${recText ? ` · ${recText}` : ""}</small>
+          </div>
+          <button type="button" class="cal-item-btn" data-cal-id="${item.id}">Analisar</button>
+        </div>
+      `;
+    }).join("");
+
+    calDayDetails.innerHTML = `<div class="cal-day-details-title">Lembretes em ${formatted} (${list.length})</div>${rowsHtml}`;
+    calDayDetails.querySelectorAll("[data-cal-id]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const id = btn.getAttribute("data-cal-id");
+        const found = allLoadedItems.find(x => String(x.id) === String(id));
+        if (found) {
+          if (calendarModal) calendarModal.style.display = "none";
+          openAlarmScheduleModal(found);
+        }
+      });
+    });
+  }
+
+  function renderCalendarModal() {
+    if (!calDaysGrid || !calMonthLabel) return;
+    const monthNames = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
+    calMonthLabel.textContent = `${monthNames[calMonth]} ${calYear}`;
+
+    const firstDay = new Date(calYear, calMonth, 1).getDay();
+    const totalDays = new Date(calYear, calMonth + 1, 0).getDate();
+    const todayKey = getDateKey(new Date());
+
+    let html = "";
+    for (let i = 0; i < firstDay; i++) {
+      html += `<div class="cal-day-cell empty"></div>`;
+    }
+
+    for (let day = 1; day <= totalDays; day++) {
+      const curDate = new Date(calYear, calMonth, day);
+      const key = getDateKey(curDate);
+      const dayItems = getItemsForCalendarDate(curDate);
+
+      const hasMed = dayItems.some(x => x.item.categoria === "medicacao");
+      const hasComp = dayItems.some(x => x.item.categoria === "compromisso");
+      const hasTask = dayItems.some(x => x.item.categoria !== "medicacao" && x.item.categoria !== "compromisso");
+
+      const dotsHtml = `
+        ${hasMed ? '<i class="cal-dot med"></i>' : ''}
+        ${hasComp ? '<i class="cal-dot comp"></i>' : ''}
+        ${hasTask ? '<i class="cal-dot task"></i>' : ''}
+      `;
+
+      const cls = [
+        "cal-day-cell",
+        key === todayKey ? "today" : "",
+        key === calSelectedKey ? "selected" : ""
+      ].filter(Boolean).join(" ");
+
+      html += `
+        <button type="button" class="${cls}" data-cal-date="${key}">
+          <span class="cal-day-num">${day}</span>
+          <span class="cal-dots">${dotsHtml}</span>
+        </button>
+      `;
+    }
+
+    calDaysGrid.innerHTML = html;
+    calDaysGrid.querySelectorAll("[data-cal-date]").forEach(cell => {
+      cell.addEventListener("click", () => {
+        calSelectedKey = cell.getAttribute("data-cal-date");
+        renderCalendarModal();
+      });
+    });
+
+    renderCalendarDayDetails();
+  }
+
+  if (btnOpenCalendar && calendarModal) {
+    btnOpenCalendar.addEventListener("click", () => {
+      renderCalendarModal();
+      calendarModal.style.display = "flex";
+    });
+  }
+  if (btnCloseCalendar && calendarModal) {
+    btnCloseCalendar.addEventListener("click", () => {
+      calendarModal.style.display = "none";
+    });
+  }
+  if (btnCalPrev) {
+    btnCalPrev.addEventListener("click", () => {
+      calMonth--;
+      if (calMonth < 0) { calMonth = 11; calYear--; }
+      renderCalendarModal();
+    });
+  }
+  if (btnCalNext) {
+    btnCalNext.addEventListener("click", () => {
+      calMonth++;
+      if (calMonth > 11) { calMonth = 0; calYear++; }
+      renderCalendarModal();
+    });
+  }
+  if (btnCalToday) {
+    btnCalToday.addEventListener("click", () => {
+      const t = new Date();
+      calYear = t.getFullYear();
+      calMonth = t.getMonth();
+      calSelectedKey = getDateKey(t);
+      renderCalendarModal();
+    });
+  }
+
+  renderUserAvatars();
       if (avatarModal) avatarModal.style.display = "none";
       showAvatarCelebration("Avatar salvo com sucesso!");
+    });
+  }
+
+  // 11. Calendário Geral de Lembretes (Botão lateral retrátil)
+  const btnOpenCalendar = document.getElementById("btn-open-calendar");
+  const calendarModal = document.getElementById("calendar-modal");
+  const btnCloseCalendar = document.getElementById("btn-close-calendar");
+  const btnCalPrev = document.getElementById("btn-cal-prev");
+  const btnCalNext = document.getElementById("btn-cal-next");
+  const btnCalToday = document.getElementById("btn-cal-today");
+  const calMonthLabel = document.getElementById("cal-month-label");
+  const calDaysGrid = document.getElementById("cal-days-grid");
+  const calDayDetails = document.getElementById("cal-day-details");
+
+  const nowCal = new Date();
+  let calYear = nowCal.getFullYear();
+  let calMonth = nowCal.getMonth();
+  let calSelectedKey = `${calYear}-${String(calMonth + 1).padStart(2, "0")}-${String(nowCal.getDate()).padStart(2, "0")}`;
+
+  function getDateKey(d) {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
+  function getItemsForCalendarDate(dateObj) {
+    const key = getDateKey(dateObj);
+    const wday = dateObj.getDay(); // 0=Dom..6=Sab
+    const dayStart = new Date(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate());
+    const matches = [];
+    const seenExact = new Set();
+
+    // 1. Itens com data exata nesse dia
+    allLoadedItems.forEach(item => {
+      if (!item.data_hora_alvo) return;
+      const dtKey = String(item.data_hora_alvo).slice(0, 10);
+      if (dtKey === key) {
+        matches.push({ item, projected: false });
+        seenExact.add(item.id);
+      }
+    });
+
+    // 2. Projeção futura para itens pendentes recorrentes (diário / semanal / intervalo_horas)
+    allLoadedItems.forEach(item => {
+      if (seenExact.has(item.id)) return;
+      if (item.status === "concluido" || !item.data_hora_alvo) return;
+      const rec = item.recorrencia || "nenhuma";
+      if (rec === "nenhuma") return;
+
+      const baseDate = new Date(item.data_hora_alvo);
+      if (isNaN(baseDate.getTime())) return;
+      const baseDay = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate());
+      if (dayStart <= baseDay) return;
+
+      const diffDays = Math.round((dayStart - baseDay) / (24 * 60 * 60 * 1000));
+      if (item.doses_restantes && diffDays >= Number(item.doses_restantes)) return;
+
+      if (rec === "diario" || rec === "intervalo_horas") {
+        matches.push({ item, projected: true });
+      } else if (rec === "semanal") {
+        const days = String(item.dias_semana || "").split(",").map(s => s.trim()).filter(s => s !== "");
+        if (days.includes(String(wday))) {
+          matches.push({ item, projected: true });
+        }
+      }
+    });
+
+    return matches.sort((a, b) => {
+      const ha = String(a.item.data_hora_alvo || "").slice(11, 16);
+      const hb = String(b.item.data_hora_alvo || "").slice(11, 16);
+      return ha.localeCompare(hb);
+    });
+  }
+
+  function renderCalendarDayDetails() {
+    if (!calDayDetails) return;
+    const parts = calSelectedKey.split("-").map(Number);
+    const selDate = new Date(parts[0], parts[1] - 1, parts[2]);
+    const list = getItemsForCalendarDate(selDate);
+    const formatted = selDate.toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" });
+
+    if (!list.length) {
+      calDayDetails.innerHTML = `
+        <div class="cal-day-details-title">Lembretes em ${formatted}</div>
+        <p style="font-size: 0.84rem; color: var(--text-secondary); margin: 4px 0;">Nenhum lembrete agendado para esta data.</p>
+      `;
+      return;
+    }
+
+    const rowsHtml = list.map(({ item, projected }) => {
+      const time = item.data_hora_alvo ? String(item.data_hora_alvo).slice(11, 16) : "--:--";
+      const recText = formatRecurrenceLabel(item);
+      const statusText = item.status === "concluido" ? "Concluído" : (projected ? "Ciclo previsto" : "Agendado");
+      return `
+        <div class="cal-item-row">
+          <div class="cal-item-info">
+            <strong>${item.titulo}</strong>
+            <small>${time} · ${statusText}${recText ? ` · ${recText}` : ""}</small>
+          </div>
+          <button type="button" class="cal-item-btn" data-cal-id="${item.id}">Analisar</button>
+        </div>
+      `;
+    }).join("");
+
+    calDayDetails.innerHTML = `<div class="cal-day-details-title">Lembretes em ${formatted} (${list.length})</div>${rowsHtml}`;
+    calDayDetails.querySelectorAll("[data-cal-id]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const id = btn.getAttribute("data-cal-id");
+        const found = allLoadedItems.find(x => String(x.id) === String(id));
+        if (found) {
+          if (calendarModal) calendarModal.style.display = "none";
+          openAlarmScheduleModal(found);
+        }
+      });
+    });
+  }
+
+  function renderCalendarModal() {
+    if (!calDaysGrid || !calMonthLabel) return;
+    const monthNames = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
+    calMonthLabel.textContent = `${monthNames[calMonth]} ${calYear}`;
+
+    const firstDay = new Date(calYear, calMonth, 1).getDay();
+    const totalDays = new Date(calYear, calMonth + 1, 0).getDate();
+    const todayKey = getDateKey(new Date());
+
+    let html = "";
+    for (let i = 0; i < firstDay; i++) {
+      html += `<div class="cal-day-cell empty"></div>`;
+    }
+
+    for (let day = 1; day <= totalDays; day++) {
+      const curDate = new Date(calYear, calMonth, day);
+      const key = getDateKey(curDate);
+      const dayItems = getItemsForCalendarDate(curDate);
+
+      const hasMed = dayItems.some(x => x.item.categoria === "medicacao");
+      const hasComp = dayItems.some(x => x.item.categoria === "compromisso");
+      const hasTask = dayItems.some(x => x.item.categoria !== "medicacao" && x.item.categoria !== "compromisso");
+
+      const dotsHtml = `
+        ${hasMed ? '<i class="cal-dot med"></i>' : ''}
+        ${hasComp ? '<i class="cal-dot comp"></i>' : ''}
+        ${hasTask ? '<i class="cal-dot task"></i>' : ''}
+      `;
+
+      const cls = [
+        "cal-day-cell",
+        key === todayKey ? "today" : "",
+        key === calSelectedKey ? "selected" : ""
+      ].filter(Boolean).join(" ");
+
+      html += `
+        <button type="button" class="${cls}" data-cal-date="${key}">
+          <span class="cal-day-num">${day}</span>
+          <span class="cal-dots">${dotsHtml}</span>
+        </button>
+      `;
+    }
+
+    calDaysGrid.innerHTML = html;
+    calDaysGrid.querySelectorAll("[data-cal-date]").forEach(cell => {
+      cell.addEventListener("click", () => {
+        calSelectedKey = cell.getAttribute("data-cal-date");
+        renderCalendarModal();
+      });
+    });
+
+    renderCalendarDayDetails();
+  }
+
+  if (btnOpenCalendar && calendarModal) {
+    btnOpenCalendar.addEventListener("click", () => {
+      renderCalendarModal();
+      calendarModal.style.display = "flex";
+    });
+  }
+  if (btnCloseCalendar && calendarModal) {
+    btnCloseCalendar.addEventListener("click", () => {
+      calendarModal.style.display = "none";
+    });
+  }
+  if (btnCalPrev) {
+    btnCalPrev.addEventListener("click", () => {
+      calMonth--;
+      if (calMonth < 0) { calMonth = 11; calYear--; }
+      renderCalendarModal();
+    });
+  }
+  if (btnCalNext) {
+    btnCalNext.addEventListener("click", () => {
+      calMonth++;
+      if (calMonth > 11) { calMonth = 0; calYear++; }
+      renderCalendarModal();
+    });
+  }
+  if (btnCalToday) {
+    btnCalToday.addEventListener("click", () => {
+      const t = new Date();
+      calYear = t.getFullYear();
+      calMonth = t.getMonth();
+      calSelectedKey = getDateKey(t);
+      renderCalendarModal();
     });
   }
 
